@@ -2,7 +2,7 @@
 name = "shelf-log"
 version = "1.0.0"
 description = "Local-first personal tracker for TV/Movies, Manga, Novels, and Study Past Papers"
-authors = ["ShelfLog Contributors"]
+authors = ["Norlmanl", "Google Gemini"]
 edition = "2021"
 
 [lib]

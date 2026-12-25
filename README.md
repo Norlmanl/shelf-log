@@ -89,6 +89,11 @@ npm run tauri dev
 npm run tauri build
 ```
 
+## 🤝 Contributors
+
+- **[Norlmanl](https://github.com/Norlmanl)** — 项目发起人、需求设计与产品决策
+- **Google Gemini** — AI 协作开发（架构搭建、前后端代码实现与打包配置）
+
 ## 📄 License
 
 [MIT](./LICENSE)
