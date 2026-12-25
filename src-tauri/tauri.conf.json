@@ -1,0 +1,52 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ShelfLog",
+  "version": "1.0.0",
+  "identifier": "com.shelflog.app",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "ShelfLog · 个人记录本",
+        "width": 1020,
+        "height": 740,
+        "minWidth": 720,
+        "minHeight": 540,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
+    "windows": {
+      "nsis": {
+        "installMode": "both",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": false
+      }
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.ico"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQwNzE3RDk0NkM2RUVCRkUKUldUKzYyNXNsSDF4MEZDWHVIM0VaeSs2c1lnaVJ4dkVRTEMvbGlaTHNwTFZ0eS9odlRCUWdSN20K",
+      "endpoints": [
+        "https://github.com/Norlmanl/shelf-log/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}
