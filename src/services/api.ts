@@ -72,6 +72,7 @@ export const api = {
       subCategory: payload.subCategory,
       title: payload.title,
       duration: payload.duration,
+      note: payload.note,
       genres: payload.genres,
       coverDataUrl: payload.coverDataUrl,
       createdAt: now,
@@ -88,13 +89,26 @@ export const api = {
     const state = readLocal();
     const target = state.items.find((i) => i.id === payload.id);
     if (target) {
+      target.category = payload.category;
       target.subCategory = payload.subCategory;
       target.title = payload.title;
       target.duration = payload.duration;
+      target.note = payload.note;
       target.genres = payload.genres;
       if (payload.coverDataUrl !== null) {
         target.coverDataUrl = payload.coverDataUrl;
       }
+      target.updatedAt = Math.floor(Date.now() / 1000);
+      writeLocal(state);
+    }
+  },
+
+  async renameItem(itemId: string, title: string): Promise<void> {
+    if (isTauriEnv()) return invoke<void>("rename_item", { itemId, title });
+    const state = readLocal();
+    const target = state.items.find((i) => i.id === itemId);
+    if (target) {
+      target.title = title;
       target.updatedAt = Math.floor(Date.now() / 1000);
       writeLocal(state);
     }
@@ -192,6 +206,31 @@ export const api = {
           sortOrder: g.units.length + 1,
         };
         g.units.push(created);
+      }
+    }
+    writeLocal(state);
+    return created;
+  },
+
+  async batchAddUnits(groupId: string, names: string[]): Promise<UnitRecord[]> {
+    if (isTauriEnv()) return invoke<UnitRecord[]>("batch_add_units", { groupId, names });
+    const state = readLocal();
+    const created: UnitRecord[] = [];
+    for (const item of state.items) {
+      const g = item.groups.find((x) => x.id === groupId);
+      if (g) {
+        const start = g.units.length + 1;
+        names.forEach((name, idx) => {
+          const u: UnitRecord = {
+            id: crypto.randomUUID(),
+            groupId,
+            name,
+            isDone: false,
+            sortOrder: start + idx,
+          };
+          g.units.push(u);
+          created.push(u);
+        });
       }
     }
     writeLocal(state);

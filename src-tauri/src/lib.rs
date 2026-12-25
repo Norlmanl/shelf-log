@@ -128,6 +128,12 @@ fn update_item(state: State<DbState>, payload: UpdateItemPayload) -> Result<(), 
 }
 
 #[tauri::command]
+fn rename_item(state: State<DbState>, item_id: String, title: String) -> Result<(), String> {
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    db.rename_item(&item_id, &title)
+}
+
+#[tauri::command]
 fn delete_item(state: State<DbState>, item_id: String) -> Result<(), String> {
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
     db.delete_item(&item_id)
@@ -167,6 +173,16 @@ fn toggle_item_done(state: State<DbState>, item_id: String, is_done: bool) -> Re
 fn add_unit(state: State<DbState>, group_id: String, name: String) -> Result<UnitRecord, String> {
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
     db.add_unit(&group_id, &name)
+}
+
+#[tauri::command]
+fn batch_add_units(
+    state: State<DbState>,
+    group_id: String,
+    names: Vec<String>,
+) -> Result<Vec<UnitRecord>, String> {
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    db.batch_add_units(&group_id, &names)
 }
 
 #[tauri::command]
@@ -239,6 +255,7 @@ pub fn run() {
             load_state,
             create_item,
             update_item,
+            rename_item,
             delete_item,
             add_group,
             delete_group,
@@ -246,6 +263,7 @@ pub fn run() {
             toggle_group_done,
             toggle_item_done,
             add_unit,
+            batch_add_units,
             delete_unit,
             rename_unit,
             toggle_unit_done,

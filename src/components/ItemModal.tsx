@@ -14,6 +14,7 @@ import type {
 interface ItemModalProps {
   open: boolean;
   defaultCategory: CategoryId;
+  showHidden: boolean;
   editingItem: RecordItem | null;
   customGenres: Record<string, string[]>;
   onClose: () => void;
@@ -25,6 +26,7 @@ interface ItemModalProps {
 export function ItemModal({
   open,
   defaultCategory,
+  showHidden,
   editingItem,
   customGenres,
   onClose,
@@ -40,6 +42,7 @@ export function ItemModal({
   const [groupName, setGroupName] = useState("");
   const [unitName, setUnitName] = useState("");
   const [duration, setDuration] = useState("");
+  const [note, setNote] = useState("");
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   const [customGenreInput, setCustomGenreInput] = useState("");
   const [coverDataUrl, setCoverDataUrl] = useState<string>("");
@@ -58,6 +61,7 @@ export function ItemModal({
       setSubCategory(editingItem.subCategory || "电视剧");
       setTitle(editingItem.title);
       setDuration(editingItem.duration);
+      setNote(editingItem.note || "");
       setSelectedGenres(editingItem.genres);
       setCoverDataUrl(editingItem.coverDataUrl || "");
     } else {
@@ -69,6 +73,7 @@ export function ItemModal({
       setGroupName("");
       setUnitName("");
       setDuration("");
+      setNote("");
       setSelectedGenres([]);
       setCoverDataUrl("");
     }
@@ -128,9 +133,11 @@ export function ItemModal({
       if (editingItem) {
         await onUpdate({
           id: editingItem.id,
+          category,
           subCategory: catConfig.hasSub ? subCategory : "",
           title: trimmedTitle,
           duration: duration.trim(),
+          note: note.trim(),
           genres: selectedGenres,
           coverDataUrl: coverTouched ? coverDataUrl : null,
         });
@@ -166,6 +173,7 @@ export function ItemModal({
           subCategory: catConfig.hasSub ? subCategory : "",
           title: trimmedTitle,
           duration: duration.trim(),
+          note: note.trim(),
           genres: selectedGenres,
           coverDataUrl,
           groups,
@@ -213,15 +221,14 @@ export function ItemModal({
               </label>
               <select
                 value={category}
-                disabled={!!editingItem}
                 onChange={(e) => {
                   const next = e.target.value as CategoryId;
                   setCategory(next);
-                  setSelectedGenres([]);
+                  if (!editingItem) setSelectedGenres([]);
                 }}
-                className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 disabled:opacity-60"
+                className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
               >
-                {CATEGORIES.map((c) => (
+                {CATEGORIES.filter((c) => !c.isHidden || showHidden || c.id === category).map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.label}
                   </option>
@@ -338,6 +345,20 @@ export function ItemModal({
               onChange={(e) => setDuration(e.target.value)}
               placeholder={catConfig.placeholders.duration}
               className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
+            />
+          </div>
+
+          {/* Optional Note */}
+          <div>
+            <label className="block text-zinc-500 dark:text-zinc-400 mb-1">
+              备注 / 简评（选填）
+            </label>
+            <textarea
+              rows={2}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="例如：观后感、错题原因、得分或看到第几分钟..."
+              className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 resize-none"
             />
           </div>
 

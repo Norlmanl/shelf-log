@@ -15,13 +15,16 @@ interface RecordCardProps {
   expanded: boolean;
   onToggleExpand: () => void;
   onEditItem: (item: RecordItem) => void;
+  onRenameItem: (itemId: string, title: string) => void;
   onDeleteItem: (itemId: string) => void;
+  onPreviewCover: (src: string, alt: string) => void;
   onToggleItemDone: (itemId: string, isDone: boolean) => void;
   onAddGroup: (itemId: string, name: string) => void;
   onDeleteGroup: (groupId: string) => void;
   onRenameGroup: (groupId: string, name: string) => void;
   onToggleGroupDone: (groupId: string, isDone: boolean) => void;
   onAddUnit: (groupId: string, name: string) => void;
+  onBatchAddUnits: (groupId: string, names: string[]) => void;
   onDeleteUnit: (unitId: string) => void;
   onRenameUnit: (unitId: string, name: string) => void;
   onToggleUnitDone: (unitId: string, isDone: boolean) => void;
@@ -32,13 +35,16 @@ export function RecordCard({
   expanded,
   onToggleExpand,
   onEditItem,
+  onRenameItem,
   onDeleteItem,
+  onPreviewCover,
   onToggleItemDone,
   onAddGroup,
   onDeleteGroup,
   onRenameGroup,
   onToggleGroupDone,
   onAddUnit,
+  onBatchAddUnits,
   onDeleteUnit,
   onRenameUnit,
   onToggleUnitDone,
@@ -52,18 +58,49 @@ export function RecordCard({
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
+  const [batchGroupId, setBatchGroupId] = useState<string | null>(null);
+  const [batchCount, setBatchCount] = useState("10");
 
   const startEdit = (key: string, current: string) => {
     setEditingKey(key);
     setEditingText(current);
   };
 
-  const commitEdit = (type: "group" | "unit", id: string, fallback: string) => {
+  const commitEdit = (type: "item" | "group" | "unit", id: string, fallback: string) => {
     const val = editingText.trim() || fallback;
     setEditingKey(null);
     if (val === fallback) return;
-    if (type === "group") onRenameGroup(id, val);
+    if (type === "item") onRenameItem(id, val);
+    else if (type === "group") onRenameGroup(id, val);
     else onRenameUnit(id, val);
+  };
+
+  const handleSafeDeleteGroup = (group: RecordItem["groups"][number]) => {
+    if (item.groups.length <= 1) return;
+    if (group.units.length > 0) {
+      const ok = window.confirm(
+        `「${group.name}」下包含 ${group.units.length} ${cat.itemUnit}记录，确定删除整${cat.groupUnit}吗？`
+      );
+      if (!ok) return;
+    }
+    onDeleteGroup(group.id);
+  };
+
+  const handleSubmitBatchAdd = (group: RecordItem["groups"][number]) => {
+    const count = Math.min(200, Math.max(1, parseInt(batchCount || "0", 10) || 0));
+    if (count <= 0) {
+      setBatchGroupId(null);
+      return;
+    }
+    const start = group.units.length + 1;
+    const names = Array.from(
+      { length: count },
+      (_, idx) => `第 ${start + idx} ${cat.itemUnit}`
+    );
+    onBatchAddUnits(group.id, names);
+    setCollapsedGroups((prev) => ({ ...prev, [group.id]: false }));
+    setBatchGroupId(null);
+    setBatchCount("10");
   };
 
   const handleAddUnitToLastGroup = () => {
@@ -77,7 +114,7 @@ export function RecordCard({
   const handleRemoveLastGroup = () => {
     if (item.groups.length <= 1) return;
     const lastGroup = item.groups[item.groups.length - 1];
-    onDeleteGroup(lastGroup.id);
+    handleSafeDeleteGroup(lastGroup);
   };
 
   return (
@@ -94,11 +131,35 @@ export function RecordCard({
             <ProgressCircle progress={progress} size={17} />
           </button>
 
-          <CoverFrame src={item.coverDataUrl} alt={item.title} />
+          <CoverFrame
+            src={item.coverDataUrl}
+            alt={item.title}
+            onPreview={onPreviewCover}
+          />
 
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-sm font-medium truncate">{item.title}</span>
+              {editingKey === `i:${item.id}` ? (
+                <input
+                  autoFocus
+                  value={editingText}
+                  onChange={(e) => setEditingText(e.target.value)}
+                  onBlur={() => commitEdit("item", item.id, item.title)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") commitEdit("item", item.id, item.title);
+                    if (e.key === "Escape") setEditingKey(null);
+                  }}
+                  className="px-1.5 py-0.5 text-sm font-medium rounded bg-zinc-50 dark:bg-zinc-950 border border-zinc-900 dark:border-zinc-300 focus:outline-none w-56"
+                />
+              ) : (
+                <span
+                  onDoubleClick={() => startEdit(`i:${item.id}`, item.title)}
+                  title="双击修改主标题"
+                  className="editable-text text-sm font-medium cursor-text truncate"
+                >
+                  {item.title}
+                </span>
+              )}
               {item.subCategory && (
                 <span className="text-[11px] px-1.5 py-0.5 rounded border border-zinc-200 dark:border-zinc-700 text-zinc-500 dark:text-zinc-400">
                   {item.subCategory}
@@ -120,6 +181,11 @@ export function RecordCard({
                 </span>
               )}
             </div>
+            {item.note && (
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1 line-clamp-2">
+                {item.note}
+              </p>
+            )}
           </div>
         </div>
 
@@ -295,10 +361,50 @@ export function RecordCard({
                     >
                       +
                     </button>
+                    {batchGroupId === g.id ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          handleSubmitBatchAdd(g);
+                        }}
+                        className="inline-flex items-center gap-1"
+                      >
+                        <input
+                          autoFocus
+                          type="number"
+                          min={1}
+                          max={200}
+                          value={batchCount}
+                          onChange={(e) => setBatchCount(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") setBatchGroupId(null);
+                          }}
+                          className="w-12 h-6 px-1 text-xs rounded border border-zinc-900 dark:border-zinc-300 bg-zinc-50 dark:bg-zinc-950 text-center"
+                        />
+                        <button
+                          type="submit"
+                          className="px-1.5 h-6 rounded bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 text-[11px] cursor-pointer"
+                        >
+                          加
+                        </button>
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBatchGroupId(g.id);
+                          setBatchCount("10");
+                        }}
+                        title={`批量添加多${cat.itemUnit}`}
+                        className="px-1.5 h-6 rounded border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer"
+                      >
+                        +N
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={item.groups.length <= 1}
-                      onClick={() => onDeleteGroup(g.id)}
+                      onClick={() => handleSafeDeleteGroup(g)}
                       title={
                         item.groups.length <= 1
                           ? `至少保留 1 ${cat.groupUnit}`

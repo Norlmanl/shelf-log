@@ -1,4 +1,4 @@
-export type CategoryId = "media" | "manga" | "novel" | "study";
+export type CategoryId = "media" | "manga" | "novel" | "study" | "hidden";
 
 export interface CategoryPlaceholders {
   title: string;
@@ -16,6 +16,7 @@ export interface CategoryConfig {
   groupUnit: string;
   itemUnit: string;
   hasSub: boolean;
+  isHidden?: boolean;
   subCategories?: string[];
   presetGenres: string[];
   placeholders: CategoryPlaceholders;
@@ -102,6 +103,24 @@ export const CATEGORIES: CategoryConfig[] = [
       durationLabel: "限时 / 满分（选填）",
       duration: "如：75 分钟 · 75 分",
       customGenre: "输入新标签，如：微积分、错题重做",
+    },
+  },
+  {
+    id: "hidden",
+    label: "隐藏文件夹",
+    groupUnit: "分组",
+    itemUnit: "条目",
+    hasSub: false,
+    isHidden: true,
+    presetGenres: ["私密", "影视", "漫画", "小说", "文档", "备忘"],
+    placeholders: {
+      title: "例如：私人收藏 / 隐藏记录",
+      unitCount: "留空表示暂无子条目",
+      groupName: "如：第一组 / 卷 1",
+      unitName: "默认：第 1 条目、第 2 条目…",
+      durationLabel: "备注 / 规格（选填）",
+      duration: "如：时长或简短备注",
+      customGenre: "输入新标签，如：归档",
     },
   },
 ];

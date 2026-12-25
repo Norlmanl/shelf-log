@@ -23,6 +23,7 @@ export interface RecordItem {
   subCategory: string;
   title: string;
   duration: string;
+  note: string;
   genres: string[];
   coverDataUrl: string;
   createdAt: number;
@@ -45,6 +46,7 @@ export interface CreateItemPayload {
   subCategory: string;
   title: string;
   duration: string;
+  note: string;
   genres: string[];
   coverDataUrl: string;
   groups: CreateGroupInput[];
@@ -52,9 +54,11 @@ export interface CreateItemPayload {
 
 export interface UpdateItemPayload {
   id: string;
+  category: CategoryId;
   subCategory: string;
   title: string;
   duration: string;
+  note: string;
   genres: string[];
   coverDataUrl: string | null;
 }
