@@ -383,6 +383,35 @@ export function SettingsModal({
                   />
                 </div>
 
+                <div className="space-y-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+                  <div className="font-medium text-zinc-800 dark:text-zinc-200">
+                    Google 官方搜图配置（Custom Search JSON API，选填）
+                  </div>
+                  <p className="text-[11px] text-zinc-500">
+                    Google 免费提供每天 100 次查询，填写后可在软件内直接返回 Google 前 15 张图；不填也可在搜图面板一键跳浏览器搜图并 Ctrl+V 粘贴。
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="password"
+                      value={settings.googleApiKey}
+                      onChange={(e) =>
+                        onUpdateSettings({ googleApiKey: e.target.value })
+                      }
+                      placeholder="Google API Key"
+                      className="px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
+                    />
+                    <input
+                      type="text"
+                      value={settings.googleCx}
+                      onChange={(e) =>
+                        onUpdateSettings({ googleCx: e.target.value })
+                      }
+                      placeholder="搜索引擎 ID (CX)"
+                      className="px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
+                    />
+                  </div>
+                </div>
+
                 <div className="space-y-2.5 pt-3 border-t border-zinc-200 dark:border-zinc-800">
                   <div className="flex items-center justify-between">
                     <span className="font-medium text-zinc-800 dark:text-zinc-200">

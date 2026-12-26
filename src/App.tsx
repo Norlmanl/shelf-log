@@ -57,7 +57,7 @@ import {
   parseListCsv,
 } from "./utils/listTransfer";
 
-const APP_VERSION = "1.1.0";
+const APP_VERSION = "1.1.1";
 
 type StatusFilter = "all" | "unread" | "in_progress" | "done";
 type SerialFilter = "all" | Exclude<SerialStatus, "">;
@@ -1208,6 +1208,8 @@ export default function App() {
         defaultSearchEngine={settings.defaultSearchEngine}
         searchQueryTemplate={settings.searchQueryTemplate}
         customSearchEngines={settings.customSearchEngines}
+        googleApiKey={settings.googleApiKey}
+        googleCx={settings.googleCx}
         onClose={() => setModalOpen(false)}
         onAddCustomGenre={handleAddCustomGenre}
         onCreate={handleCreate}

@@ -436,16 +436,25 @@ export const api = {
     return state;
   },
 
+  async openExternalUrl(url: string): Promise<void> {
+    if (isTauriEnv()) return invoke<void>("open_external_url", { url });
+    window.open(url, "_blank", "noopener,noreferrer");
+  },
+
   async searchCoverImages(
     query: string,
     engineId = "bing_cn",
-    customUrlTemplate?: string
+    customUrlTemplate?: string,
+    googleApiKey?: string,
+    googleCx?: string
   ): Promise<CoverSearchResult[]> {
     if (isTauriEnv()) {
       return invoke<CoverSearchResult[]>("search_cover_images", {
         query,
         engineId,
         customUrlTemplate: customUrlTemplate ?? null,
+        googleApiKey: googleApiKey ?? null,
+        googleCx: googleCx ?? null,
       });
     }
     throw new Error("联网搜封面请在桌面端 .exe 中使用");

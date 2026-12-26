@@ -315,15 +315,49 @@ fn delete_genre(
 }
 
 #[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+        return Err("仅支持打开 http/https 链接".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .spawn()
+            .map_err(|e| format!("无法打开浏览器: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("无法打开浏览器: {e}"))?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("无法打开浏览器: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn search_cover_images(
     query: String,
     engine_id: Option<String>,
     custom_url_template: Option<String>,
+    google_api_key: Option<String>,
+    google_cx: Option<String>,
 ) -> Result<Vec<CoverSearchResult>, String> {
     cover_search::search_cover_images(
         &query,
         engine_id.as_deref().unwrap_or("bing_cn"),
         custom_url_template.as_deref(),
+        google_api_key.as_deref(),
+        google_cx.as_deref(),
     )
     .await
 }
@@ -419,6 +453,7 @@ pub fn run() {
             toggle_genre_hidden,
             rename_genre,
             delete_genre,
+            open_external_url,
             search_cover_images,
             fetch_cover_data_url,
             export_backup_json,

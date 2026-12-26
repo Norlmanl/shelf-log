@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Eye, EyeOff, Globe, Link2, Loader2, Plus, Search, Trash2, X } from "lucide-react";
+import { ExternalLink, Eye, EyeOff, Globe, Link2, Loader2, Plus, Search, Trash2, X } from "lucide-react";
 import {
   CATEGORIES,
   SERIAL_STATUS_OPTIONS,
@@ -30,6 +30,8 @@ interface ItemModalProps {
   defaultSearchEngine: string;
   searchQueryTemplate: string;
   customSearchEngines: CustomSearchEngine[];
+  googleApiKey: string;
+  googleCx: string;
   onClose: () => void;
   onAddCustomGenre: (category: CategoryId, name: string, isHidden: boolean) => Promise<void>;
   onCreate: (payload: CreateItemPayload) => Promise<void>;
@@ -46,6 +48,8 @@ export function ItemModal({
   defaultSearchEngine,
   searchQueryTemplate,
   customSearchEngines,
+  googleApiKey,
+  googleCx,
   onClose,
   onAddCustomGenre,
   onCreate,
@@ -206,14 +210,18 @@ export function ItemModal({
     try {
       const customEngine = customSearchEngines.find((e) => e.id === selectedEngineId);
       const needsTemplate =
-        selectedEngineId === "bing_cn" || selectedEngineId === "bing_global";
+        selectedEngineId === "bing_cn" ||
+        selectedEngineId === "bing_global" ||
+        selectedEngineId === "google_cse";
       const finalQuery = needsTemplate
         ? (searchQueryTemplate || "{title}").replace("{title}", rawTitle)
         : rawTitle;
       const results = await api.searchCoverImages(
         finalQuery,
         selectedEngineId,
-        customEngine?.urlTemplate
+        customEngine?.urlTemplate,
+        googleApiKey,
+        googleCx
       );
       setCoverResults(results);
       if (results.length === 0) {
@@ -256,6 +264,21 @@ export function ItemModal({
     if (!u) return;
     await handlePickRemoteCover(u);
     setCoverUrlInput("");
+  };
+
+  const handleOpenGoogleInBrowser = async () => {
+    const raw = coverQuery.trim() || title.trim();
+    if (!raw) {
+      setCoverNotice("请先输入作品名称或搜索关键词");
+      return;
+    }
+    const url = `https://www.google.com/search?q=${encodeURIComponent(raw)}&udm=2`;
+    try {
+      await api.openExternalUrl(url);
+      setCoverNotice("已在浏览器打开 Google 搜图，右键「复制图片」后回到此窗口按 Ctrl+V 即可导入");
+    } catch (err) {
+      setCoverNotice(String(err));
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -756,9 +779,18 @@ export function ItemModal({
                     type="button"
                     disabled={!!downloadingUrl || !coverUrlInput.trim()}
                     onClick={() => void handleImportCoverUrl()}
-                    className="px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+                    className="px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer disabled:opacity-50 shrink-0"
                   >
                     导入链接
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenGoogleInBrowser()}
+                    title="在浏览器打开 Google 搜图，右键复制图片后回来 Ctrl+V 粘贴"
+                    className="px-2 py-1 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    Google 搜图
                   </button>
                 </div>
 

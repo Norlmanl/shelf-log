@@ -75,7 +75,7 @@ fn extract_bing_images(html: &str) -> Vec<CoverSearchResult> {
                     full_url: full,
                     title,
                 });
-                if results.len() >= 12 {
+                if results.len() >= 15 {
                     break;
                 }
             }
@@ -130,7 +130,7 @@ fn extract_generic_images(body: &str) -> Vec<CoverSearchResult> {
                 full_url: candidate,
                 title: String::new(),
             });
-            if results.len() >= 12 {
+            if results.len() >= 15 {
                 break;
             }
         }
@@ -142,7 +142,7 @@ fn extract_generic_images(body: &str) -> Vec<CoverSearchResult> {
 async fn search_bangumi(client: &reqwest::Client, query: &str) -> Result<Vec<CoverSearchResult>, String> {
     let encoded = percent_encode(query);
     let url = format!(
-        "https://api.bgm.tv/search/subject/{encoded}?responseGroup=small&max_results=12"
+        "https://api.bgm.tv/search/subject/{encoded}?responseGroup=small&max_results=15"
     );
     let resp = client
         .get(&url)
@@ -195,7 +195,7 @@ async fn search_bangumi(client: &reqwest::Client, query: &str) -> Result<Vec<Cov
 async fn search_itunes(client: &reqwest::Client, query: &str) -> Result<Vec<CoverSearchResult>, String> {
     let encoded = percent_encode(query);
     let url = format!(
-        "https://itunes.apple.com/search?term={encoded}&limit=12&entity=movie,tvSeason,ebook"
+        "https://itunes.apple.com/search?term={encoded}&limit=15&entity=movie,tvSeason,ebook"
     );
     let resp = client
         .get(&url)
@@ -244,7 +244,7 @@ async fn search_itunes(client: &reqwest::Client, query: &str) -> Result<Vec<Cove
 async fn search_wikimedia(client: &reqwest::Client, query: &str) -> Result<Vec<CoverSearchResult>, String> {
     let encoded = percent_encode(query);
     let url = format!(
-        "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch={encoded}&gsrnamespace=6&gsrlimit=12&prop=imageinfo&iiprop=url&iiurlwidth=400&format=json"
+        "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch={encoded}&gsrnamespace=6&gsrlimit=15&prop=imageinfo&iiprop=url&iiurlwidth=400&format=json"
     );
     let resp = client
         .get(&url)
@@ -303,10 +303,100 @@ async fn search_wikimedia(client: &reqwest::Client, query: &str) -> Result<Vec<C
     Ok(results)
 }
 
+async fn search_google_cse(
+    client: &reqwest::Client,
+    query: &str,
+    api_key: &str,
+    cx: &str,
+) -> Result<Vec<CoverSearchResult>, String> {
+    if api_key.trim().is_empty() || cx.trim().is_empty() {
+        return Err(
+            "请先在「设置 → 封面与搜图」填写 Google API Key 和 CX，或点击「浏览器打开 Google」复制图片后 Ctrl+V 粘贴"
+                .to_string(),
+        );
+    }
+    let encoded = percent_encode(query);
+    let key_enc = percent_encode(api_key.trim());
+    let cx_enc = percent_encode(cx.trim());
+
+    let mut results = Vec::new();
+    let mut seen = HashSet::new();
+
+    // Google Custom Search API returns max 10 items per call; fetch 10 + 5 = 15 images
+    let pages = [(1, 10), (11, 5)];
+    for (start, num) in pages {
+        let url = format!(
+            "https://www.googleapis.com/customsearch/v1?key={key_enc}&cx={cx_enc}&q={encoded}&searchType=image&num={num}&start={start}"
+        );
+        let resp = client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| format!("Google API 请求失败: {e}"))?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_body = resp.text().await.unwrap_or_default();
+            if start == 1 {
+                return Err(format!(
+                    "Google API 返回 HTTP {status}（请检查 Key/CX 或额度）: {}",
+                    err_body.chars().take(120).collect::<String>()
+                ));
+            }
+            break;
+        }
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| format!("Google API 读取失败: {e}"))?;
+        let val: serde_json::Value =
+            serde_json::from_str(&text).map_err(|e| format!("Google API 解析失败: {e}"))?;
+        let Some(items) = val.get("items").and_then(|v| v.as_array()) else {
+            break;
+        };
+        for item in items {
+            let full = item
+                .get("link")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let thumb = item
+                .get("image")
+                .and_then(|im| im.get("thumbnailLink"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(&full)
+                .trim()
+                .to_string();
+            let title = item
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if !full.is_empty() && seen.insert(full.clone()) {
+                results.push(CoverSearchResult {
+                    thumb_url: if thumb.is_empty() { full.clone() } else { thumb },
+                    full_url: full,
+                    title,
+                });
+                if results.len() >= 15 {
+                    return Ok(results);
+                }
+            }
+        }
+        if items.len() < num {
+            break;
+        }
+    }
+    Ok(results)
+}
+
 pub async fn search_cover_images(
     query: &str,
     engine_id: &str,
     custom_url_template: Option<&str>,
+    google_api_key: Option<&str>,
+    google_cx: Option<&str>,
 ) -> Result<Vec<CoverSearchResult>, String> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
@@ -315,24 +405,33 @@ pub async fn search_cover_images(
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(12))
-        .user_agent("ShelfLog/1.1.0 (https://github.com/Norlmanl/shelf-log) Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
+        .user_agent("ShelfLog/1.1.1 (https://github.com/Norlmanl/shelf-log) Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
         .build()
         .map_err(|e| format!("初始化网络客户端失败: {e}"))?;
 
     match engine_id {
+        "google_cse" => {
+            search_google_cse(
+                &client,
+                trimmed,
+                google_api_key.unwrap_or(""),
+                google_cx.unwrap_or(""),
+            )
+            .await
+        }
         "bangumi" => search_bangumi(&client, trimmed).await,
         "itunes" => search_itunes(&client, trimmed).await,
         "wikimedia" => search_wikimedia(&client, trimmed).await,
         "bing_global" => {
             let encoded = percent_encode(trimmed);
-            let url = format!("https://www.bing.com/images/async?q={encoded}&first=0&count=16&mmasync=1");
+            let url = format!("https://www.bing.com/images/async?q={encoded}&first=0&count=20&mmasync=1");
             let resp = client.get(&url).send().await.map_err(|e| format!("Bing 国际请求失败: {e}"))?;
             let html = resp.text().await.map_err(|e| e.to_string())?;
             Ok(extract_bing_images(&html))
         }
         "bing_cn" => {
             let encoded = percent_encode(trimmed);
-            let url = format!("https://cn.bing.com/images/async?q={encoded}&first=0&count=16&mmasync=1");
+            let url = format!("https://cn.bing.com/images/async?q={encoded}&first=0&count=20&mmasync=1");
             let resp = client.get(&url).send().await.map_err(|e| format!("Bing 国内请求失败: {e}"))?;
             let html = resp.text().await.map_err(|e| e.to_string())?;
             Ok(extract_bing_images(&html))

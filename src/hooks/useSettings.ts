@@ -32,6 +32,8 @@ export interface AppSettings {
   defaultSearchEngine: string;
   searchQueryTemplate: string;
   customSearchEngines: CustomSearchEngine[];
+  googleApiKey: string;
+  googleCx: string;
   hiddenShortcut: ShortcutConfig;
   defaultBatchAdd: number;
   defaultBatchDelete: number;
@@ -41,11 +43,12 @@ export interface AppSettings {
 }
 
 export const BUILTIN_SEARCH_ENGINES: { id: string; name: string; desc: string }[] = [
-  { id: "bing_cn", name: "Bing 图片（国内）", desc: "综合搜图，中文片名覆盖最全" },
-  { id: "bing_global", name: "Bing 图片（国际）", desc: "综合搜图，外语海报更丰富" },
-  { id: "bangumi", name: "Bangumi 番组计划", desc: "动画、漫画、轻小说、日剧竖版封面" },
-  { id: "itunes", name: "iTunes 封面库", desc: "电影、美剧、英文原版书高清海报" },
-  { id: "wikimedia", name: "Wikimedia Commons", desc: "维基共享图库，稳定无反爬" },
+  { id: "bing_cn", name: "Bing 图片（国内）", desc: "综合搜图，中文片名覆盖最全（前 15 张）" },
+  { id: "bing_global", name: "Bing 图片（国际）", desc: "综合搜图，外语海报更丰富（前 15 张）" },
+  { id: "google_cse", name: "Google 官方搜图（前15张）", desc: "Google Custom Search JSON API（免费 100 次/天，需填 Key 与 CX）" },
+  { id: "bangumi", name: "Bangumi 番组计划", desc: "动画、漫画、轻小说、日剧竖版封面（前 15 张）" },
+  { id: "itunes", name: "iTunes 封面库", desc: "电影、美剧、英文原版书高清海报（前 15 张）" },
+  { id: "wikimedia", name: "Wikimedia Commons", desc: "维基共享图库，稳定无反爬（前 15 张）" },
 ];
 
 export const DEFAULT_VIEW_BY_CATEGORY: Record<CategoryId, CategoryViewPref> = {
@@ -64,6 +67,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultSearchEngine: "bing_cn",
   searchQueryTemplate: "{title} 封面 海报",
   customSearchEngines: [],
+  googleApiKey: "",
+  googleCx: "",
   hiddenShortcut: { ctrl: true, shift: true, alt: false, key: "h" },
   defaultBatchAdd: 10,
   defaultBatchDelete: 5,
