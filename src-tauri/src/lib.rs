@@ -1,6 +1,8 @@
+mod cover_search;
 mod db;
 mod models;
 
+use cover_search::CoverSearchResult;
 use db::Database;
 use models::{
     AppStatePayload, CreateItemPayload, GroupRecord, RecordItem, UnitRecord, UpdateItemPayload,
@@ -144,6 +146,12 @@ fn update_serial_status(
 }
 
 #[tauri::command]
+fn toggle_item_hidden(state: State<DbState>, item_id: String, is_hidden: bool) -> Result<(), String> {
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    db.toggle_item_hidden(&item_id, is_hidden)
+}
+
+#[tauri::command]
 fn delete_item(state: State<DbState>, item_id: String) -> Result<(), String> {
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
     db.delete_item(&item_id)
@@ -159,6 +167,16 @@ fn add_group(state: State<DbState>, item_id: String, name: String) -> Result<Gro
 fn delete_group(state: State<DbState>, group_id: String) -> Result<(), String> {
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
     db.delete_group(&group_id)
+}
+
+#[tauri::command]
+fn batch_delete_groups(
+    state: State<DbState>,
+    item_id: String,
+    group_ids: Vec<String>,
+) -> Result<(), String> {
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    db.batch_delete_groups(&item_id, &group_ids)
 }
 
 #[tauri::command]
@@ -202,6 +220,12 @@ fn delete_unit(state: State<DbState>, unit_id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn batch_delete_units(state: State<DbState>, unit_ids: Vec<String>) -> Result<(), String> {
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    db.batch_delete_units(&unit_ids)
+}
+
+#[tauri::command]
 fn rename_unit(state: State<DbState>, unit_id: String, name: String) -> Result<(), String> {
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
     db.rename_unit(&unit_id, &name)
@@ -216,13 +240,47 @@ fn toggle_unit_done(state: State<DbState>, unit_id: String, is_done: bool) -> Re
 #[tauri::command]
 fn add_custom_genre(state: State<DbState>, category: String, name: String) -> Result<(), String> {
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
-    db.add_custom_genre(&category, &name)
+    db.add_genre(&category, &name)
 }
 
 #[tauri::command]
-fn export_backup_json(state: State<DbState>) -> Result<String, String> {
+fn rename_genre(
+    state: State<DbState>,
+    category: String,
+    old_name: String,
+    new_name: String,
+) -> Result<AppStatePayload, String> {
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    db.rename_genre(&category, &old_name, &new_name)
+}
+
+#[tauri::command]
+fn delete_genre(
+    state: State<DbState>,
+    category: String,
+    name: String,
+) -> Result<AppStatePayload, String> {
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    db.delete_genre(&category, &name)
+}
+
+#[tauri::command]
+async fn search_cover_images(query: String) -> Result<Vec<CoverSearchResult>, String> {
+    cover_search::search_cover_images(&query).await
+}
+
+#[tauri::command]
+async fn fetch_cover_data_url(url: String) -> Result<String, String> {
+    cover_search::fetch_image_as_data_url(&url).await
+}
+
+#[tauri::command]
+fn export_backup_json(
+    state: State<DbState>,
+    include_hidden: Option<bool>,
+) -> Result<String, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.export_backup_json()
+    db.export_backup_json(include_hidden.unwrap_or(true))
 }
 
 #[tauri::command]
@@ -282,18 +340,25 @@ pub fn run() {
             update_item,
             rename_item,
             update_serial_status,
+            toggle_item_hidden,
             delete_item,
             add_group,
             delete_group,
+            batch_delete_groups,
             rename_group,
             toggle_group_done,
             toggle_item_done,
             add_unit,
             batch_add_units,
             delete_unit,
+            batch_delete_units,
             rename_unit,
             toggle_unit_done,
             add_custom_genre,
+            rename_genre,
+            delete_genre,
+            search_cover_images,
+            fetch_cover_data_url,
             export_backup_json,
             import_backup_json,
             import_items_batch,

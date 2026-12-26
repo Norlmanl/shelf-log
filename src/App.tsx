@@ -10,6 +10,7 @@ import {
   Moon,
   Plus,
   Search,
+  Settings2,
   Sun,
   X,
 } from "lucide-react";
@@ -21,6 +22,7 @@ import {
   type CategoryId,
   type SerialStatus,
 } from "./config/categories";
+import { GenreManagerModal } from "./components/GenreManagerModal";
 import { ItemModal } from "./components/ItemModal";
 import {
   ListTransferModal,
@@ -73,13 +75,14 @@ function loadSortPref(): { sortBy: SortBy; sortDir: SortDir } {
 export default function App() {
   const { mode: themeMode, cycleTheme } = useTheme();
   const [items, setItems] = useState<RecordItem[]>([]);
-  const [customGenres, setCustomGenres] = useState<Record<string, string[]>>({});
+  const [genresByCategory, setGenresByCategory] = useState<Record<string, string[]>>({});
   const [loading, setLoading] = useState(true);
   const [statusMsg, setStatusMsg] = useState("");
   const [dataDir, setDataDir] = useState("");
 
   const [activeCat, setActiveCat] = useState<CategoryId>("media");
   const [showHidden, setShowHidden] = useState(false);
+  const [onlyHidden, setOnlyHidden] = useState(false);
   const [activeSubCat, setActiveSubCat] = useState("全部");
   const [activeGenre, setActiveGenre] = useState("全部题材");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
@@ -93,6 +96,7 @@ export default function App() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [transferModalOpen, setTransferModalOpen] = useState(false);
+  const [genreModalOpen, setGenreModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<RecordItem | null>(null);
 
   useEffect(() => {
@@ -107,7 +111,7 @@ export default function App() {
   const refresh = async () => {
     const data = await api.loadState();
     setItems(data.items);
-    setCustomGenres(data.customGenres);
+    setGenresByCategory(data.genresByCategory);
   };
 
   useEffect(() => {
@@ -123,11 +127,11 @@ export default function App() {
         setShowHidden((prev) => {
           const next = !prev;
           if (!next) {
-            setActiveCat((curr) => (curr === "hidden" ? "media" : curr));
+            setOnlyHidden(false);
             setModalOpen(false);
-            flash("已隐藏「隐藏文件夹」");
+            flash("已隐藏隐私记录");
           } else {
-            flash("已显示「隐藏文件夹」（再次按 Ctrl+Shift+H 隐藏）");
+            flash("已显示隐藏记录（再次按 Ctrl+Shift+H 隐藏）");
           }
           return next;
         });
@@ -156,21 +160,25 @@ export default function App() {
 
   const catConfig = getCategoryConfig(activeCat);
 
+  const managedCatGenres = useMemo(
+    () => genresByCategory[activeCat] ?? catConfig.presetGenres,
+    [activeCat, catConfig.presetGenres, genresByCategory]
+  );
+
   const availableGenres = useMemo(() => {
-    const set = new Set<string>([
-      ...catConfig.presetGenres,
-      ...(customGenres[activeCat] ?? []),
-    ]);
+    const set = new Set<string>(managedCatGenres);
     items
-      .filter((i) => i.category === activeCat)
+      .filter((i) => i.category === activeCat && (showHidden || !i.isHidden))
       .forEach((i) => i.genres.forEach((g) => set.add(g)));
     return ["全部题材", ...Array.from(set)];
-  }, [activeCat, catConfig, customGenres, items]);
+  }, [activeCat, managedCatGenres, items, showHidden]);
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     const filtered = items.filter((item) => {
       if (item.category !== activeCat) return false;
+      if (!showHidden && item.isHidden) return false;
+      if (showHidden && onlyHidden && !item.isHidden) return false;
       if (
         catConfig.hasSub &&
         activeSubCat !== "全部" &&
@@ -230,6 +238,8 @@ export default function App() {
   }, [
     items,
     activeCat,
+    showHidden,
+    onlyHidden,
     catConfig.hasSub,
     catConfig.supportsSerialStatus,
     activeSubCat,
@@ -298,6 +308,18 @@ export default function App() {
         ...i,
         groups: i.groups.filter((g) => g.id !== groupId),
       }))
+    );
+  };
+
+  const handleBatchDeleteGroups = async (itemId: string, groupIds: string[]) => {
+    await api.batchDeleteGroups(itemId, groupIds);
+    const del = new Set(groupIds);
+    setItems((prev) =>
+      prev.map((i) =>
+        i.id === itemId
+          ? { ...i, groups: i.groups.filter((g) => !del.has(g.id)) }
+          : i
+      )
     );
   };
 
@@ -404,6 +426,20 @@ export default function App() {
     );
   };
 
+  const handleBatchDeleteUnits = async (unitIds: string[]) => {
+    await api.batchDeleteUnits(unitIds);
+    const del = new Set(unitIds);
+    setItems((prev) =>
+      prev.map((i) => ({
+        ...i,
+        groups: i.groups.map((g) => ({
+          ...g,
+          units: g.units.filter((u) => !del.has(u.id)),
+        })),
+      }))
+    );
+  };
+
   const handleRenameUnit = async (unitId: string, name: string) => {
     await api.renameUnit(unitId, name);
     setItems((prev) =>
@@ -432,11 +468,31 @@ export default function App() {
 
   const handleAddCustomGenre = async (cat: CategoryId, name: string) => {
     await api.addCustomGenre(cat, name);
-    setCustomGenres((prev) => {
-      const existing = prev[cat] ?? [];
+    setGenresByCategory((prev) => {
+      const existing = prev[cat] ?? getCategoryConfig(cat).presetGenres;
       if (existing.includes(name)) return prev;
       return { ...prev, [cat]: [...existing, name] };
     });
+  };
+
+  const handleRenameGenre = async (
+    cat: CategoryId,
+    oldName: string,
+    newName: string
+  ) => {
+    const next = await api.renameGenre(cat, oldName, newName);
+    setItems(next.items);
+    setGenresByCategory(next.genresByCategory);
+    if (activeGenre === oldName) setActiveGenre(newName);
+    flash(`已将题材「${oldName}」修改为「${newName}」并同步作品`);
+  };
+
+  const handleDeleteGenre = async (cat: CategoryId, name: string) => {
+    const next = await api.deleteGenre(cat, name);
+    setItems(next.items);
+    setGenresByCategory(next.genresByCategory);
+    if (activeGenre === name) setActiveGenre("全部题材");
+    flash(`已删除题材「${name}」并同步移除`);
   };
 
   const downloadTextFile = (content: string, filename: string, mime: string) => {
@@ -449,31 +505,33 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  const handleExportCsv = () => {
+  const handleExportCsv = (includeHidden: boolean) => {
     const dateStr = new Date().toISOString().slice(0, 10);
-    const csv = buildListCsv(items);
+    const list = includeHidden ? items : items.filter((i) => !i.isHidden);
+    const csv = buildListCsv(list);
     downloadTextFile(
       csv,
       `ShelfLog-清单-${dateStr}.csv`,
       "text/csv;charset=utf-8"
     );
-    flash("已导出 CSV 清单文件（Excel 可直接打开）");
+    flash(`已导出 CSV 清单（${list.length} 条）`);
   };
 
-  const handleExportMarkdown = () => {
+  const handleExportMarkdown = (includeHidden: boolean) => {
     const dateStr = new Date().toISOString().slice(0, 10);
-    const md = buildListMarkdown(items);
+    const list = includeHidden ? items : items.filter((i) => !i.isHidden);
+    const md = buildListMarkdown(list);
     downloadTextFile(
       md,
       `ShelfLog-清单-${dateStr}.md`,
       "text/markdown;charset=utf-8"
     );
-    flash("已导出 Markdown 清单文件");
+    flash(`已导出 Markdown 清单（${list.length} 条）`);
   };
 
-  const handleExportJson = async () => {
+  const handleExportJson = async (includeHidden: boolean) => {
     try {
-      const json = await api.exportBackupJson();
+      const json = await api.exportBackupJson(includeHidden);
       const dateStr = new Date().toISOString().slice(0, 10);
       downloadTextFile(
         json,
@@ -502,7 +560,7 @@ export default function App() {
         next = await api.importBackupJson(text, mode);
       }
       setItems(next.items);
-      setCustomGenres(next.customGenres);
+      setGenresByCategory(next.genresByCategory);
       flash(
         mode === "overwrite"
           ? `已回溯还原，共 ${next.items.length} 条记录`
@@ -598,7 +656,7 @@ export default function App() {
         {/* Primary Categories + Search */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap pb-1 sm:pb-0">
-            {CATEGORIES.filter((c) => !c.isHidden || showHidden).map((c) => {
+            {CATEGORIES.map((c) => {
               const active = c.id === activeCat;
               return (
                 <button
@@ -615,11 +673,27 @@ export default function App() {
                       : "bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-800 hover:text-zinc-900 dark:hover:text-zinc-100"
                   }`}
                 >
-                  {c.isHidden && <EyeOff className="w-3.5 h-3.5" />}
                   {c.label}
                 </button>
               );
             })}
+            {showHidden && (
+              <div className="inline-flex items-center gap-1 ml-1 pl-2 border-l border-zinc-200 dark:border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setOnlyHidden((v) => !v)}
+                  title="仅查看当前分类下的隐藏记录"
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer transition ${
+                    onlyHidden
+                      ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                      : "border border-dashed border-zinc-400 dark:border-zinc-600 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                  }`}
+                >
+                  <EyeOff className="w-3.5 h-3.5" />
+                  {onlyHidden ? "仅看隐藏" : "已显示隐藏"}
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="relative w-full sm:w-56">
@@ -682,6 +756,15 @@ export default function App() {
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => setGenreModalOpen(true)}
+              title="重命名或删除题材标签（同步所有作品）"
+              className="px-2 py-1 rounded-md text-xs border border-dashed border-zinc-300 dark:border-zinc-700 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 inline-flex items-center gap-1 cursor-pointer ml-1 shrink-0"
+            >
+              <Settings2 className="w-3 h-3" />
+              管理题材
+            </button>
           </div>
         </div>
 
@@ -839,6 +922,9 @@ export default function App() {
                 onToggleItemDone={(id, done) => void handleToggleItemDone(id, done)}
                 onAddGroup={(id, name) => void handleAddGroup(id, name)}
                 onDeleteGroup={(gid) => void handleDeleteGroup(gid)}
+                onBatchDeleteGroups={(id, gids) =>
+                  void handleBatchDeleteGroups(id, gids)
+                }
                 onRenameGroup={(gid, name) => void handleRenameGroup(gid, name)}
                 onToggleGroupDone={(gid, done) =>
                   void handleToggleGroupDone(gid, done)
@@ -848,6 +934,7 @@ export default function App() {
                   void handleBatchAddUnits(gid, names)
                 }
                 onDeleteUnit={(uid) => void handleDeleteUnit(uid)}
+                onBatchDeleteUnits={(uids) => void handleBatchDeleteUnits(uids)}
                 onRenameUnit={(uid, name) => void handleRenameUnit(uid, name)}
                 onToggleUnitDone={(uid, done) =>
                   void handleToggleUnitDone(uid, done)
@@ -861,18 +948,31 @@ export default function App() {
       <ItemModal
         open={modalOpen}
         defaultCategory={activeCat}
-        showHidden={showHidden}
+        defaultHidden={showHidden && onlyHidden}
         editingItem={editingItem}
-        customGenres={customGenres}
+        genresByCategory={genresByCategory}
         onClose={() => setModalOpen(false)}
         onAddCustomGenre={handleAddCustomGenre}
         onCreate={handleCreate}
         onUpdate={handleUpdate}
       />
 
+      <GenreManagerModal
+        open={genreModalOpen}
+        category={activeCat}
+        genres={managedCatGenres}
+        items={items}
+        onClose={() => setGenreModalOpen(false)}
+        onAdd={handleAddCustomGenre}
+        onRename={handleRenameGenre}
+        onDelete={handleDeleteGenre}
+      />
+
       <ListTransferModal
         open={transferModalOpen}
-        itemCount={items.length}
+        totalCount={items.length}
+        visibleCount={items.filter((i) => !i.isHidden).length}
+        defaultIncludeHidden={showHidden}
         onClose={() => setTransferModalOpen(false)}
         onExportCsv={handleExportCsv}
         onExportMarkdown={handleExportMarkdown}

@@ -34,6 +34,8 @@ pub struct RecordItem {
     pub note: String,
     #[serde(default)]
     pub serial_status: String,
+    #[serde(default)]
+    pub is_hidden: bool,
     pub genres: Vec<String>,
     pub cover_data_url: String,
     pub created_at: i64,
@@ -45,7 +47,7 @@ pub struct RecordItem {
 #[serde(rename_all = "camelCase")]
 pub struct AppStatePayload {
     pub items: Vec<RecordItem>,
-    pub custom_genres: HashMap<String, Vec<String>>,
+    pub genres_by_category: HashMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -66,6 +68,8 @@ pub struct CreateItemPayload {
     pub note: String,
     #[serde(default)]
     pub serial_status: String,
+    #[serde(default)]
+    pub is_hidden: bool,
     pub genres: Vec<String>,
     pub cover_data_url: String,
     pub groups: Vec<CreateGroupInput>,
@@ -83,6 +87,8 @@ pub struct UpdateItemPayload {
     pub note: String,
     #[serde(default)]
     pub serial_status: String,
+    #[serde(default)]
+    pub is_hidden: bool,
     pub genres: Vec<String>,
     /// None = keep existing cover; Some("") = remove cover; Some("data:...") = replace cover
     pub cover_data_url: Option<String>,
@@ -94,5 +100,8 @@ pub struct BackupPayload {
     pub version: u32,
     pub exported_at: i64,
     pub items: Vec<RecordItem>,
+    #[serde(default)]
     pub custom_genres: HashMap<String, Vec<String>>,
+    #[serde(default)]
+    pub genres_by_category: HashMap<String, Vec<String>>,
 }

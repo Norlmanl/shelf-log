@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, ChevronUp, Pencil, Slash, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, EyeOff, Pencil, Slash, Trash2 } from "lucide-react";
 import {
   getCategoryConfig,
   getSerialStatusLabel,
@@ -27,11 +27,13 @@ interface RecordCardProps {
   onToggleItemDone: (itemId: string, isDone: boolean) => void;
   onAddGroup: (itemId: string, name: string) => void;
   onDeleteGroup: (groupId: string) => void;
+  onBatchDeleteGroups: (itemId: string, groupIds: string[]) => void;
   onRenameGroup: (groupId: string, name: string) => void;
   onToggleGroupDone: (groupId: string, isDone: boolean) => void;
   onAddUnit: (groupId: string, name: string) => void;
   onBatchAddUnits: (groupId: string, names: string[]) => void;
   onDeleteUnit: (unitId: string) => void;
+  onBatchDeleteUnits: (unitIds: string[]) => void;
   onRenameUnit: (unitId: string, name: string) => void;
   onToggleUnitDone: (unitId: string, isDone: boolean) => void;
 }
@@ -48,11 +50,13 @@ export function RecordCard({
   onToggleItemDone,
   onAddGroup,
   onDeleteGroup,
+  onBatchDeleteGroups,
   onRenameGroup,
   onToggleGroupDone,
   onAddUnit,
   onBatchAddUnits,
   onDeleteUnit,
+  onBatchDeleteUnits,
   onRenameUnit,
   onToggleUnitDone,
 }: RecordCardProps) {
@@ -69,6 +73,10 @@ export function RecordCard({
   const [editingText, setEditingText] = useState("");
   const [batchGroupId, setBatchGroupId] = useState<string | null>(null);
   const [batchCount, setBatchCount] = useState("10");
+  const [batchDelGroupId, setBatchDelGroupId] = useState<string | null>(null);
+  const [batchDelUnitCount, setBatchDelUnitCount] = useState("5");
+  const [batchDelSeasonsOpen, setBatchDelSeasonsOpen] = useState(false);
+  const [batchDelSeasonCount, setBatchDelSeasonCount] = useState("2");
 
   const startEdit = (key: string, current: string) => {
     setEditingKey(key);
@@ -110,6 +118,54 @@ export function RecordCard({
     setCollapsedGroups((prev) => ({ ...prev, [group.id]: false }));
     setBatchGroupId(null);
     setBatchCount("10");
+  };
+
+  const handleSubmitBatchDeleteUnits = (group: RecordItem["groups"][number]) => {
+    const count = Math.min(
+      group.units.length,
+      Math.max(1, parseInt(batchDelUnitCount || "0", 10) || 0)
+    );
+    if (count <= 0) {
+      setBatchDelGroupId(null);
+      return;
+    }
+    const targets = group.units.slice(-count);
+    const doneCount = targets.filter((u) => u.isDone).length;
+    if (doneCount > 0) {
+      const ok = window.confirm(
+        `待删除的末尾 ${count} ${cat.itemUnit}中包含 ${doneCount} ${cat.itemUnit}已读记录，确定批量删除吗？`
+      );
+      if (!ok) return;
+    }
+    onBatchDeleteUnits(targets.map((u) => u.id));
+    setBatchDelGroupId(null);
+    setBatchDelUnitCount("5");
+  };
+
+  const handleSubmitBatchDeleteGroups = () => {
+    const maxRemovable = item.groups.length - 1;
+    if (maxRemovable <= 0) {
+      setBatchDelSeasonsOpen(false);
+      return;
+    }
+    const count = Math.min(
+      maxRemovable,
+      Math.max(1, parseInt(batchDelSeasonCount || "0", 10) || 0)
+    );
+    const targets = item.groups.slice(-count);
+    const totalSubUnits = targets.reduce((acc, g) => acc + g.units.length, 0);
+    if (totalSubUnits > 0) {
+      const ok = window.confirm(
+        `待删除的末尾 ${count} ${cat.groupUnit}中共包含 ${totalSubUnits} ${cat.itemUnit}记录，确定批量删除吗？`
+      );
+      if (!ok) return;
+    }
+    onBatchDeleteGroups(
+      item.id,
+      targets.map((g) => g.id)
+    );
+    setBatchDelSeasonsOpen(false);
+    setBatchDelSeasonCount("2");
   };
 
   const handleAddUnitToLastGroup = () => {
@@ -167,6 +223,15 @@ export function RecordCard({
                   className="editable-text text-sm font-medium cursor-text truncate"
                 >
                   {item.title}
+                </span>
+              )}
+              {item.isHidden && (
+                <span
+                  title="隐藏记录（按 Ctrl+Shift+H 隐藏）"
+                  className="text-[11px] px-1.5 py-0.5 rounded border border-dashed border-zinc-400 dark:border-zinc-500 text-zinc-500 dark:text-zinc-400 inline-flex items-center gap-1"
+                >
+                  <EyeOff className="w-2.5 h-2.5" />
+                  隐藏
                 </span>
               )}
               {item.subCategory && (
@@ -272,14 +337,56 @@ export function RecordCard({
           </button>
 
           {item.groups.length > 1 && (
-            <button
-              type="button"
-              onClick={handleRemoveLastGroup}
-              title={`删掉最后一${cat.groupUnit}（撤销多按）`}
-              className="px-2 h-7 rounded-md border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500 hover:text-red-500 text-xs font-medium cursor-pointer"
-            >
-              -{cat.groupUnit}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={handleRemoveLastGroup}
+                title={`删掉最后一${cat.groupUnit}（撤销多按）`}
+                className="px-2 h-7 rounded-md border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500 hover:text-red-500 text-xs font-medium cursor-pointer"
+              >
+                -{cat.groupUnit}
+              </button>
+              {batchDelSeasonsOpen ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSubmitBatchDeleteGroups();
+                  }}
+                  className="inline-flex items-center gap-1"
+                >
+                  <input
+                    autoFocus
+                    type="number"
+                    min={1}
+                    max={item.groups.length - 1}
+                    value={batchDelSeasonCount}
+                    onChange={(e) => setBatchDelSeasonCount(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") setBatchDelSeasonsOpen(false);
+                    }}
+                    className="w-11 h-7 px-1 text-xs rounded border border-zinc-900 dark:border-zinc-300 bg-zinc-50 dark:bg-zinc-950 text-center"
+                  />
+                  <button
+                    type="submit"
+                    className="px-1.5 h-7 rounded bg-red-600 text-white text-[11px] cursor-pointer"
+                  >
+                    删
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBatchDelSeasonsOpen(true);
+                    setBatchDelSeasonCount(String(Math.min(2, item.groups.length - 1)));
+                  }}
+                  title={`批量删除末尾多${cat.groupUnit}`}
+                  className="px-1.5 h-7 rounded-md border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500 hover:text-red-500 text-[11px] cursor-pointer"
+                >
+                  -N{cat.groupUnit}
+                </button>
+              )}
+            </>
           )}
 
           <button
@@ -426,6 +533,7 @@ export function RecordCard({
                       <button
                         type="button"
                         onClick={() => {
+                          setBatchDelGroupId(null);
                           setBatchGroupId(g.id);
                           setBatchCount("10");
                         }}
@@ -435,6 +543,48 @@ export function RecordCard({
                         +N
                       </button>
                     )}
+                    {g.units.length > 0 &&
+                      (batchDelGroupId === g.id ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            handleSubmitBatchDeleteUnits(g);
+                          }}
+                          className="inline-flex items-center gap-1"
+                        >
+                          <input
+                            autoFocus
+                            type="number"
+                            min={1}
+                            max={g.units.length}
+                            value={batchDelUnitCount}
+                            onChange={(e) => setBatchDelUnitCount(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") setBatchDelGroupId(null);
+                            }}
+                            className="w-12 h-6 px-1 text-xs rounded border border-zinc-900 dark:border-zinc-300 bg-zinc-50 dark:bg-zinc-950 text-center"
+                          />
+                          <button
+                            type="submit"
+                            className="px-1.5 h-6 rounded bg-red-600 text-white text-[11px] cursor-pointer"
+                          >
+                            删
+                          </button>
+                        </form>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBatchGroupId(null);
+                            setBatchDelGroupId(g.id);
+                            setBatchDelUnitCount(String(Math.min(5, g.units.length)));
+                          }}
+                          title={`批量删除末尾多${cat.itemUnit}`}
+                          className="px-1.5 h-6 rounded border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] text-zinc-500 hover:text-red-500 cursor-pointer"
+                        >
+                          -N
+                        </button>
+                      ))}
                     <button
                       type="button"
                       disabled={item.groups.length <= 1}

@@ -25,6 +25,7 @@ export interface RecordItem {
   duration: string;
   note: string;
   serialStatus: SerialStatus;
+  isHidden: boolean;
   genres: string[];
   coverDataUrl: string;
   createdAt: number;
@@ -34,7 +35,13 @@ export interface RecordItem {
 
 export interface AppStatePayload {
   items: RecordItem[];
-  customGenres: Record<string, string[]>;
+  genresByCategory: Record<string, string[]>;
+}
+
+export interface CoverSearchResult {
+  thumbUrl: string;
+  fullUrl: string;
+  title: string;
 }
 
 export interface CreateGroupInput {
@@ -49,6 +56,7 @@ export interface CreateItemPayload {
   duration: string;
   note: string;
   serialStatus: SerialStatus;
+  isHidden: boolean;
   genres: string[];
   coverDataUrl: string;
   groups: CreateGroupInput[];
@@ -62,6 +70,7 @@ export interface UpdateItemPayload {
   duration: string;
   note: string;
   serialStatus: SerialStatus;
+  isHidden: boolean;
   genres: string[];
   coverDataUrl: string | null;
 }

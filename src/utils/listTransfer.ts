@@ -48,6 +48,7 @@ export function buildListCsv(items: RecordItem[]): string {
     "时长/规格",
     "备注",
     "分组明细",
+    "隐藏",
   ];
 
   const rows = items.map((item) => {
@@ -72,6 +73,7 @@ export function buildListCsv(items: RecordItem[]): string {
       item.duration,
       item.note,
       groupDetail,
+      item.isHidden ? "是" : "否",
     ]
       .map(escapeCsvCell)
       .join(",");
@@ -180,7 +182,6 @@ function resolveCategoryId(raw: string): CategoryId {
   if (v.includes("漫")) return "manga";
   if (v.includes("小说")) return "novel";
   if (v.includes("习题") || v.toLowerCase().includes("paper")) return "study";
-  if (v.includes("隐藏")) return "hidden";
   return "media";
 }
 
@@ -226,6 +227,12 @@ export function parseListCsv(csvText: string): {
     const duration = (r[9] ?? "").trim();
     const note = (r[10] ?? "").trim();
     const detail = (r[11] ?? "").trim();
+    const hiddenRaw = (r[12] ?? "").trim().toLowerCase();
+    const isHidden =
+      hiddenRaw === "是" ||
+      hiddenRaw === "true" ||
+      hiddenRaw === "1" ||
+      (r[0] ?? "").includes("隐藏");
 
     let groups: { name: string; units: string[] }[] = [];
     if (detail) {
@@ -266,6 +273,7 @@ export function parseListCsv(csvText: string): {
       duration,
       note,
       serialStatus,
+      isHidden,
       genres,
       coverDataUrl: "",
       groups,

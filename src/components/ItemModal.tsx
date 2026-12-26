@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { X, Plus, Trash2 } from "lucide-react";
+import { EyeOff, Globe, Link2, Loader2, Plus, Search, Trash2, X } from "lucide-react";
 import {
   CATEGORIES,
   SERIAL_STATUS_OPTIONS,
@@ -7,7 +7,9 @@ import {
   type CategoryId,
   type SerialStatus,
 } from "../config/categories";
+import { api } from "../services/api";
 import type {
+  CoverSearchResult,
   CreateItemPayload,
   RecordItem,
   UpdateItemPayload,
@@ -16,9 +18,9 @@ import type {
 interface ItemModalProps {
   open: boolean;
   defaultCategory: CategoryId;
-  showHidden: boolean;
+  defaultHidden: boolean;
   editingItem: RecordItem | null;
-  customGenres: Record<string, string[]>;
+  genresByCategory: Record<string, string[]>;
   onClose: () => void;
   onAddCustomGenre: (category: CategoryId, name: string) => Promise<void>;
   onCreate: (payload: CreateItemPayload) => Promise<void>;
@@ -28,9 +30,9 @@ interface ItemModalProps {
 export function ItemModal({
   open,
   defaultCategory,
-  showHidden,
+  defaultHidden,
   editingItem,
-  customGenres,
+  genresByCategory,
   onClose,
   onAddCustomGenre,
   onCreate,
@@ -46,6 +48,7 @@ export function ItemModal({
   const [duration, setDuration] = useState("");
   const [note, setNote] = useState("");
   const [serialStatus, setSerialStatus] = useState<SerialStatus>("");
+  const [isHidden, setIsHidden] = useState(false);
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   const [customGenreInput, setCustomGenreInput] = useState("");
   const [coverDataUrl, setCoverDataUrl] = useState<string>("");
@@ -53,11 +56,24 @@ export function ItemModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
+  // Online cover search & URL import
+  const [showCoverSearch, setShowCoverSearch] = useState(false);
+  const [coverQuery, setCoverQuery] = useState("");
+  const [searchingCovers, setSearchingCovers] = useState(false);
+  const [coverResults, setCoverResults] = useState<CoverSearchResult[]>([]);
+  const [downloadingUrl, setDownloadingUrl] = useState<string | null>(null);
+  const [coverUrlInput, setCoverUrlInput] = useState("");
+  const [coverNotice, setCoverNotice] = useState("");
+
   useEffect(() => {
     if (!open) return;
     setError("");
     setCustomGenreInput("");
     setCoverTouched(false);
+    setShowCoverSearch(false);
+    setCoverResults([]);
+    setCoverUrlInput("");
+    setCoverNotice("");
 
     if (editingItem) {
       setCategory(editingItem.category);
@@ -66,8 +82,10 @@ export function ItemModal({
       setDuration(editingItem.duration);
       setNote(editingItem.note || "");
       setSerialStatus(editingItem.serialStatus || "");
+      setIsHidden(editingItem.isHidden);
       setSelectedGenres(editingItem.genres);
       setCoverDataUrl(editingItem.coverDataUrl || "");
+      setCoverQuery(editingItem.title);
     } else {
       setCategory(defaultCategory);
       setSubCategory("电视剧");
@@ -79,21 +97,18 @@ export function ItemModal({
       setDuration("");
       setNote("");
       setSerialStatus("");
+      setIsHidden(defaultHidden);
       setSelectedGenres([]);
       setCoverDataUrl("");
+      setCoverQuery("");
     }
-  }, [open, defaultCategory, editingItem]);
+  }, [open, defaultCategory, defaultHidden, editingItem]);
 
   if (!open) return null;
 
   const catConfig = getCategoryConfig(category);
-  const availableGenres = Array.from(
-    new Set([
-      ...catConfig.presetGenres,
-      ...(customGenres[category] ?? []),
-      ...selectedGenres,
-    ])
-  );
+  const managedGenres = genresByCategory[category] ?? catConfig.presetGenres;
+  const availableGenres = Array.from(new Set([...managedGenres, ...selectedGenres]));
 
   const toggleGenre = (g: string) => {
     setSelectedGenres((prev) =>
@@ -111,17 +126,90 @@ export function ItemModal({
     setCustomGenreInput("");
   };
 
-  const handleCoverChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const readFileToCover = (file: File) => {
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === "string") {
         setCoverDataUrl(reader.result);
         setCoverTouched(true);
+        setCoverNotice("已导入封面图片");
       }
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleCoverChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) readFileToCover(file);
+  };
+
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of Array.from(items)) {
+      if (item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          readFileToCover(file);
+          return;
+        }
+      }
+    }
+  };
+
+  const handleSearchCovers = async () => {
+    const q = (coverQuery.trim() || title.trim());
+    if (!q) {
+      setCoverNotice("请先输入作品名称或搜索关键词");
+      return;
+    }
+    setCoverQuery(q);
+    setSearchingCovers(true);
+    setCoverNotice("");
+    try {
+      const results = await api.searchCoverImages(`${q} 封面 海报`);
+      setCoverResults(results);
+      if (results.length === 0) {
+        setCoverNotice("未搜到匹配封面，可尝试简化关键词或直接 Ctrl+V 粘贴图片");
+      }
+    } catch (err) {
+      setCoverNotice(String(err));
+    } finally {
+      setSearchingCovers(false);
+    }
+  };
+
+  const handlePickRemoteCover = async (url: string, fallbackUrl?: string) => {
+    setDownloadingUrl(url);
+    setCoverNotice("");
+    try {
+      let dataUrl: string;
+      try {
+        dataUrl = await api.fetchCoverDataUrl(url);
+      } catch (firstErr) {
+        if (fallbackUrl && fallbackUrl !== url) {
+          dataUrl = await api.fetchCoverDataUrl(fallbackUrl);
+        } else {
+          throw firstErr;
+        }
+      }
+      setCoverDataUrl(dataUrl);
+      setCoverTouched(true);
+      setShowCoverSearch(false);
+      setCoverNotice("已下载并保存到本地封面");
+    } catch (err) {
+      setCoverNotice(`导入失败：${String(err)}`);
+    } finally {
+      setDownloadingUrl(null);
+    }
+  };
+
+  const handleImportCoverUrl = async () => {
+    const u = coverUrlInput.trim();
+    if (!u) return;
+    await handlePickRemoteCover(u);
+    setCoverUrlInput("");
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -144,6 +232,7 @@ export function ItemModal({
           duration: duration.trim(),
           note: note.trim(),
           serialStatus: catConfig.supportsSerialStatus ? serialStatus : "",
+          isHidden,
           genres: selectedGenres,
           coverDataUrl: coverTouched ? coverDataUrl : null,
         });
@@ -181,6 +270,7 @@ export function ItemModal({
           duration: duration.trim(),
           note: note.trim(),
           serialStatus: catConfig.supportsSerialStatus ? serialStatus : "",
+          isHidden,
           genres: selectedGenres,
           coverDataUrl,
           groups,
@@ -195,7 +285,10 @@ export function ItemModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+    <div
+      onPaste={handlePaste}
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+    >
       <div className="w-full max-w-lg rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
           <h2 className="text-sm font-semibold">
@@ -212,7 +305,7 @@ export function ItemModal({
 
         <form
           onSubmit={handleSubmit}
-          className="p-4 space-y-3.5 text-xs max-h-[82vh] overflow-y-auto"
+          className="p-4 space-y-3.5 text-xs max-h-[84vh] overflow-y-auto"
         >
           {error && (
             <div className="px-3 py-2 rounded-md bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400">
@@ -235,7 +328,7 @@ export function ItemModal({
                 }}
                 className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
               >
-                {CATEGORIES.filter((c) => !c.isHidden || showHidden || c.id === category).map((c) => (
+                {CATEGORIES.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.label}
                   </option>
@@ -377,6 +470,23 @@ export function ItemModal({
             )}
           </div>
 
+          {/* Hidden Record Toggle */}
+          <label className="flex items-center gap-2 px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={isHidden}
+              onChange={(e) => setIsHidden(e.target.checked)}
+              className="accent-zinc-900 dark:accent-zinc-100"
+            />
+            <EyeOff className="w-3.5 h-3.5 text-zinc-500" />
+            <span className="font-medium text-zinc-700 dark:text-zinc-300">
+              设为隐藏记录
+            </span>
+            <span className="text-[11px] text-zinc-400 ml-auto">
+              仅按 Ctrl+Shift+H 后可见
+            </span>
+          </label>
+
           {/* Optional Note */}
           <div>
             <label className="block text-zinc-500 dark:text-zinc-400 mb-1">
@@ -440,12 +550,29 @@ export function ItemModal({
             </div>
           </div>
 
-          {/* Cover Upload */}
-          <div>
-            <label className="block text-zinc-500 dark:text-zinc-400 mb-1">
-              导入封面（选填，无图将显示默认占位框）
-            </label>
-            <div className="flex items-center gap-3">
+          {/* Cover Upload + Online Search + URL / Ctrl+V Paste */}
+          <div className="space-y-2 pt-1 border-t border-zinc-200 dark:border-zinc-800">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-zinc-500 dark:text-zinc-400">
+                导入封面（支持本地选择、联网搜索、链接或 Ctrl+V 粘贴）
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showCoverSearch;
+                  setShowCoverSearch(next);
+                  if (next && !coverQuery && title.trim()) {
+                    setCoverQuery(title.trim());
+                  }
+                }}
+                className="px-2 py-1 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1 cursor-pointer shrink-0 font-medium"
+              >
+                <Globe className="w-3.5 h-3.5" />
+                {showCoverSearch ? "收起搜图" : "联网搜封面"}
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3 flex-wrap">
               <input
                 type="file"
                 accept="image/*"
@@ -473,6 +600,103 @@ export function ItemModal({
                 </div>
               )}
             </div>
+
+            {/* Online Search & Direct URL Panel */}
+            {showCoverSearch && (
+              <div className="p-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 space-y-2">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={coverQuery}
+                    onChange={(e) => setCoverQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleSearchCovers();
+                      }
+                    }}
+                    placeholder="输入作品名搜索封面..."
+                    className="flex-1 px-2.5 py-1 rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800"
+                  />
+                  <button
+                    type="button"
+                    disabled={searchingCovers}
+                    onClick={() => void handleSearchCovers()}
+                    className="px-2.5 py-1 rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    {searchingCovers ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Search className="w-3.5 h-3.5" />
+                    )}
+                    搜索
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <Link2 className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                  <input
+                    type="url"
+                    value={coverUrlInput}
+                    onChange={(e) => setCoverUrlInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleImportCoverUrl();
+                      }
+                    }}
+                    placeholder="或直接粘贴图片链接 (https://...)"
+                    className="flex-1 px-2 py-1 rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800"
+                  />
+                  <button
+                    type="button"
+                    disabled={!!downloadingUrl || !coverUrlInput.trim()}
+                    onClick={() => void handleImportCoverUrl()}
+                    className="px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+                  >
+                    导入链接
+                  </button>
+                </div>
+
+                {coverResults.length > 0 && (
+                  <div className="grid grid-cols-4 gap-2 max-h-48 overflow-y-auto pt-1">
+                    {coverResults.map((img) => {
+                      const isDownloading = downloadingUrl === img.fullUrl;
+                      return (
+                        <button
+                          key={img.thumbUrl}
+                          type="button"
+                          disabled={!!downloadingUrl}
+                          onClick={() =>
+                            void handlePickRemoteCover(img.fullUrl, img.thumbUrl)
+                          }
+                          title={img.title || "点击导入为封面"}
+                          className="relative aspect-[3/4] rounded-md overflow-hidden border border-zinc-200 dark:border-zinc-800 hover:border-zinc-900 dark:hover:border-zinc-100 cursor-pointer bg-zinc-200 dark:bg-zinc-800"
+                        >
+                          <img
+                            src={img.thumbUrl}
+                            alt={img.title}
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                          />
+                          {isDownloading && (
+                            <div className="absolute inset-0 bg-black/50 flex items-center justify-center text-white">
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {coverNotice && (
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                {coverNotice}
+              </p>
+            )}
           </div>
 
           <div className="flex justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">

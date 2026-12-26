@@ -1,21 +1,25 @@
-import { useRef, useState } from "react";
-import { Download, FileSpreadsheet, FileText, FileJson, Upload, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Download, EyeOff, FileSpreadsheet, FileText, FileJson, Upload, X } from "lucide-react";
 
 export type ImportMode = "merge" | "overwrite";
 
 interface ListTransferModalProps {
   open: boolean;
-  itemCount: number;
+  totalCount: number;
+  visibleCount: number;
+  defaultIncludeHidden: boolean;
   onClose: () => void;
-  onExportCsv: () => void;
-  onExportMarkdown: () => void;
-  onExportJson: () => Promise<void>;
+  onExportCsv: (includeHidden: boolean) => void;
+  onExportMarkdown: (includeHidden: boolean) => void;
+  onExportJson: (includeHidden: boolean) => Promise<void>;
   onImportFile: (file: File, mode: ImportMode) => Promise<void>;
 }
 
 export function ListTransferModal({
   open,
-  itemCount,
+  totalCount,
+  visibleCount,
+  defaultIncludeHidden,
   onClose,
   onExportCsv,
   onExportMarkdown,
@@ -23,10 +27,17 @@ export function ListTransferModal({
   onImportFile,
 }: ListTransferModalProps) {
   const [importMode, setImportMode] = useState<ImportMode>("merge");
+  const [includeHidden, setIncludeHidden] = useState(defaultIncludeHidden);
   const [busy, setBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (open) setIncludeHidden(defaultIncludeHidden);
+  }, [open, defaultIncludeHidden]);
+
   if (!open) return null;
+
+  const exportCount = includeHidden ? totalCount : visibleCount;
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -35,7 +46,7 @@ export function ListTransferModal({
 
     if (importMode === "overwrite") {
       const ok = window.confirm(
-        `确定使用「${file.name}」覆盖回溯吗？\n当前全部 ${itemCount} 条记录将被替换为该清单/备份文件中的内容。`
+        `确定使用「${file.name}」覆盖回溯吗？\n当前全部 ${totalCount} 条记录将被替换为该清单/备份文件中的内容。`
       );
       if (!ok) return;
     }
@@ -66,14 +77,28 @@ export function ListTransferModal({
         <div className="p-4 space-y-4 text-xs">
           {/* Export Section */}
           <div className="space-y-2">
-            <div className="font-medium text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
-              <Download className="w-3.5 h-3.5" />
-              导出文件（共 {itemCount} 条记录）
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-medium text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
+                <Download className="w-3.5 h-3.5" />
+                导出文件（将导出 {exportCount} 条记录）
+              </div>
+              {totalCount > visibleCount && (
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-500 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeHidden}
+                    onChange={(e) => setIncludeHidden(e.target.checked)}
+                    className="accent-zinc-900 dark:accent-zinc-100"
+                  />
+                  <EyeOff className="w-3 h-3" />
+                  包含隐藏记录
+                </label>
+              )}
             </div>
             <div className="grid grid-cols-1 gap-2">
               <button
                 type="button"
-                onClick={onExportCsv}
+                onClick={() => onExportCsv(includeHidden)}
                 className="w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-between cursor-pointer text-left"
               >
                 <span className="flex items-center gap-2 font-medium">
@@ -85,7 +110,7 @@ export function ListTransferModal({
 
               <button
                 type="button"
-                onClick={onExportMarkdown}
+                onClick={() => onExportMarkdown(includeHidden)}
                 className="w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-between cursor-pointer text-left"
               >
                 <span className="flex items-center gap-2 font-medium">
@@ -97,7 +122,7 @@ export function ListTransferModal({
 
               <button
                 type="button"
-                onClick={() => void onExportJson()}
+                onClick={() => void onExportJson(includeHidden)}
                 className="w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-between cursor-pointer text-left"
               >
                 <span className="flex items-center gap-2 font-medium">

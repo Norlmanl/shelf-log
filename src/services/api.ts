@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
+import { CATEGORIES } from "../config/categories";
 import type {
   AppStatePayload,
+  CoverSearchResult,
   CreateItemPayload,
   GroupRecord,
   RecordItem,
@@ -8,20 +10,32 @@ import type {
   UpdateItemPayload,
 } from "../types/record";
 
-const LOCAL_STORAGE_KEY = "shelflog_browser_fallback_v1";
+const LOCAL_STORAGE_KEY = "shelflog_browser_fallback_v2";
 
 function isTauriEnv(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+function defaultGenresMap(): Record<string, string[]> {
+  const map: Record<string, string[]> = {};
+  for (const c of CATEGORIES) map[c.id] = [...c.presetGenres];
+  return map;
+}
+
 function readLocal(): AppStatePayload {
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (raw) return JSON.parse(raw) as AppStatePayload;
+    if (raw) {
+      const parsed = JSON.parse(raw) as AppStatePayload;
+      return {
+        items: parsed.items ?? [],
+        genresByCategory: parsed.genresByCategory ?? defaultGenresMap(),
+      };
+    }
   } catch {
-    // ignore corrupted local storage
+    // ignore
   }
-  return { items: [], customGenres: {} };
+  return { items: [], genresByCategory: defaultGenresMap() };
 }
 
 function writeLocal(data: AppStatePayload): void {
@@ -74,6 +88,7 @@ export const api = {
       duration: payload.duration,
       note: payload.note,
       serialStatus: payload.serialStatus,
+      isHidden: payload.isHidden,
       genres: payload.genres,
       coverDataUrl: payload.coverDataUrl,
       createdAt: now,
@@ -96,10 +111,9 @@ export const api = {
       target.duration = payload.duration;
       target.note = payload.note;
       target.serialStatus = payload.serialStatus;
+      target.isHidden = payload.isHidden;
       target.genres = payload.genres;
-      if (payload.coverDataUrl !== null) {
-        target.coverDataUrl = payload.coverDataUrl;
-      }
+      if (payload.coverDataUrl !== null) target.coverDataUrl = payload.coverDataUrl;
       target.updatedAt = Math.floor(Date.now() / 1000);
       writeLocal(state);
     }
@@ -111,7 +125,6 @@ export const api = {
     const target = state.items.find((i) => i.id === itemId);
     if (target) {
       target.title = title;
-      target.updatedAt = Math.floor(Date.now() / 1000);
       writeLocal(state);
     }
   },
@@ -122,7 +135,16 @@ export const api = {
     const target = state.items.find((i) => i.id === itemId);
     if (target) {
       target.serialStatus = serialStatus as RecordItem["serialStatus"];
-      target.updatedAt = Math.floor(Date.now() / 1000);
+      writeLocal(state);
+    }
+  },
+
+  async toggleItemHidden(itemId: string, isHidden: boolean): Promise<void> {
+    if (isTauriEnv()) return invoke<void>("toggle_item_hidden", { itemId, isHidden });
+    const state = readLocal();
+    const target = state.items.find((i) => i.id === itemId);
+    if (target) {
+      target.isHidden = isHidden;
       writeLocal(state);
     }
   },
@@ -160,6 +182,17 @@ export const api = {
       }
     }
     writeLocal(state);
+  },
+
+  async batchDeleteGroups(itemId: string, groupIds: string[]): Promise<void> {
+    if (isTauriEnv()) return invoke<void>("batch_delete_groups", { itemId, groupIds });
+    const state = readLocal();
+    const item = state.items.find((i) => i.id === itemId);
+    if (item && item.groups.length > groupIds.length) {
+      const del = new Set(groupIds);
+      item.groups = item.groups.filter((g) => !del.has(g.id));
+      writeLocal(state);
+    }
   },
 
   async renameGroup(groupId: string, name: string): Promise<void> {
@@ -261,6 +294,18 @@ export const api = {
     writeLocal(state);
   },
 
+  async batchDeleteUnits(unitIds: string[]): Promise<void> {
+    if (isTauriEnv()) return invoke<void>("batch_delete_units", { unitIds });
+    const del = new Set(unitIds);
+    const state = readLocal();
+    for (const item of state.items) {
+      for (const g of item.groups) {
+        g.units = g.units.filter((u) => !del.has(u.id));
+      }
+    }
+    writeLocal(state);
+  },
+
   async renameUnit(unitId: string, name: string): Promise<void> {
     if (isTauriEnv()) return invoke<void>("rename_unit", { unitId, name });
     const state = readLocal();
@@ -288,18 +333,87 @@ export const api = {
   async addCustomGenre(category: string, name: string): Promise<void> {
     if (isTauriEnv()) return invoke<void>("add_custom_genre", { category, name });
     const state = readLocal();
-    const list = state.customGenres[category] ?? [];
+    const list = state.genresByCategory[category] ?? [];
     if (!list.includes(name)) {
-      state.customGenres[category] = [...list, name];
+      state.genresByCategory[category] = [...list, name];
       writeLocal(state);
     }
   },
 
-  async exportBackupJson(): Promise<string> {
-    if (isTauriEnv()) return invoke<string>("export_backup_json");
+  async renameGenre(
+    category: string,
+    oldName: string,
+    newName: string
+  ): Promise<AppStatePayload> {
+    if (isTauriEnv()) {
+      return invoke<AppStatePayload>("rename_genre", {
+        category,
+        oldName,
+        newName,
+      });
+    }
     const state = readLocal();
+    const list = state.genresByCategory[category] ?? [];
+    state.genresByCategory[category] = Array.from(
+      new Set(list.map((g) => (g === oldName ? newName : g)))
+    );
+    for (const item of state.items) {
+      if (item.category === category && item.genres.includes(oldName)) {
+        item.genres = Array.from(
+          new Set(item.genres.map((g) => (g === oldName ? newName : g)))
+        );
+      }
+    }
+    writeLocal(state);
+    return state;
+  },
+
+  async deleteGenre(category: string, name: string): Promise<AppStatePayload> {
+    if (isTauriEnv()) {
+      return invoke<AppStatePayload>("delete_genre", { category, name });
+    }
+    const state = readLocal();
+    state.genresByCategory[category] = (
+      state.genresByCategory[category] ?? []
+    ).filter((g) => g !== name);
+    for (const item of state.items) {
+      if (item.category === category) {
+        item.genres = item.genres.filter((g) => g !== name);
+      }
+    }
+    writeLocal(state);
+    return state;
+  },
+
+  async searchCoverImages(query: string): Promise<CoverSearchResult[]> {
+    if (isTauriEnv()) {
+      return invoke<CoverSearchResult[]>("search_cover_images", { query });
+    }
+    throw new Error("联网搜封面请在桌面端 .exe 中使用");
+  },
+
+  async fetchCoverDataUrl(url: string): Promise<string> {
+    if (isTauriEnv()) {
+      return invoke<string>("fetch_cover_data_url", { url });
+    }
+    throw new Error("联网下载封面请在桌面端 .exe 中使用");
+  },
+
+  async exportBackupJson(includeHidden = true): Promise<string> {
+    if (isTauriEnv()) {
+      return invoke<string>("export_backup_json", { includeHidden });
+    }
+    const state = readLocal();
+    const items = includeHidden
+      ? state.items
+      : state.items.filter((i) => !i.isHidden);
     return JSON.stringify(
-      { version: 1, exportedAt: Math.floor(Date.now() / 1000), ...state },
+      {
+        version: 2,
+        exportedAt: Math.floor(Date.now() / 1000),
+        items,
+        genresByCategory: state.genresByCategory,
+      },
       null,
       2
     );
@@ -309,8 +423,10 @@ export const api = {
     jsonStr: string,
     mode: "merge" | "overwrite" = "merge"
   ): Promise<AppStatePayload> {
-    if (isTauriEnv()) return invoke<AppStatePayload>("import_backup_json", { jsonStr, mode });
-    const parsed = JSON.parse(jsonStr) as AppStatePayload;
+    if (isTauriEnv()) {
+      return invoke<AppStatePayload>("import_backup_json", { jsonStr, mode });
+    }
+    const parsed = JSON.parse(jsonStr) as Partial<AppStatePayload>;
     const current = readLocal();
     const nextItems =
       mode === "overwrite"
@@ -323,10 +439,10 @@ export const api = {
           ];
     const merged: AppStatePayload = {
       items: nextItems,
-      customGenres:
+      genresByCategory:
         mode === "overwrite"
-          ? parsed.customGenres ?? {}
-          : { ...current.customGenres, ...(parsed.customGenres ?? {}) },
+          ? parsed.genresByCategory ?? defaultGenresMap()
+          : { ...current.genresByCategory, ...(parsed.genresByCategory ?? {}) },
     };
     writeLocal(merged);
     return merged;
@@ -344,34 +460,39 @@ export const api = {
         mode,
       });
     }
-    const state = mode === "overwrite" ? { items: [], customGenres: {} } : readLocal();
+    const state =
+      mode === "overwrite"
+        ? { items: [], genresByCategory: defaultGenresMap() }
+        : readLocal();
     const now = Math.floor(Date.now() / 1000);
     items.forEach((payload, idx) => {
       let rem = doneCounts[idx] ?? 0;
       const id = crypto.randomUUID();
-      const groups: GroupRecord[] = (payload.groups.length ? payload.groups : [{ name: "第 1 季", units: [] }]).map(
-        (g, gi) => {
-          const gid = crypto.randomUUID();
-          const gDone = g.units.length === 0 && rem > 0 ? (rem--, true) : false;
-          return {
-            id: gid,
-            itemId: id,
-            name: g.name,
-            isDone: gDone,
-            sortOrder: gi + 1,
-            units: g.units.map((un, ui) => {
-              const uDone = rem > 0 ? (rem--, true) : false;
-              return {
-                id: crypto.randomUUID(),
-                groupId: gid,
-                name: un,
-                isDone: uDone,
-                sortOrder: ui + 1,
-              };
-            }),
-          };
-        }
-      );
+      const groups: GroupRecord[] = (
+        payload.groups.length
+          ? payload.groups
+          : [{ name: "第 1 季", units: [] }]
+      ).map((g, gi) => {
+        const gid = crypto.randomUUID();
+        const gDone = g.units.length === 0 && rem > 0 ? (rem--, true) : false;
+        return {
+          id: gid,
+          itemId: id,
+          name: g.name,
+          isDone: gDone,
+          sortOrder: gi + 1,
+          units: g.units.map((un, ui) => {
+            const uDone = rem > 0 ? (rem--, true) : false;
+            return {
+              id: crypto.randomUUID(),
+              groupId: gid,
+              name: un,
+              isDone: uDone,
+              sortOrder: ui + 1,
+            };
+          }),
+        };
+      });
       state.items.unshift({
         id,
         category: payload.category,
@@ -380,6 +501,7 @@ export const api = {
         duration: payload.duration,
         note: payload.note,
         serialStatus: payload.serialStatus,
+        isHidden: payload.isHidden,
         genres: payload.genres,
         coverDataUrl: "",
         createdAt: now - idx,
