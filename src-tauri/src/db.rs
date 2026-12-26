@@ -1,6 +1,6 @@
 use crate::models::{
-    AppStatePayload, BackupPayload, CreateItemPayload, GroupRecord, RecordItem, UnitRecord,
-    UpdateItemPayload,
+    AppStatePayload, BackupPayload, CreateItemPayload, GenreItem, GroupRecord, RecordItem,
+    UnitRecord, UpdateItemPayload,
 };
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
@@ -117,6 +117,7 @@ impl Database {
                     category TEXT NOT NULL,
                     name TEXT NOT NULL,
                     sort_order INTEGER NOT NULL DEFAULT 0,
+                    is_hidden INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (category, name)
                 );
 
@@ -171,6 +172,25 @@ impl Database {
                 [],
             )
             .map_err(|e| format!("Failed to migrate hidden items: {e}"))?;
+
+        // v1.1.0 migration: add is_hidden column to genres table if missing
+        let mut g_info = self
+            .conn
+            .prepare("PRAGMA table_info(genres)")
+            .map_err(|e| e.to_string())?;
+        let g_cols: Vec<String> = g_info
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        if !g_cols.iter().any(|c| c == "is_hidden") {
+            self.conn
+                .execute(
+                    "ALTER TABLE genres ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0",
+                    [],
+                )
+                .map_err(|e| format!("Failed to add is_hidden to genres: {e}"))?;
+        }
 
         // Seed managed genres table once (presets + legacy custom_genres)
         let seeded: Option<String> = self
@@ -402,18 +422,26 @@ impl Database {
             });
         }
 
-        let mut genres_by_category: HashMap<String, Vec<String>> = HashMap::new();
+        let mut genres_by_category: HashMap<String, Vec<GenreItem>> = HashMap::new();
         {
             let mut g_stmt = self
                 .conn
-                .prepare("SELECT category, name FROM genres ORDER BY sort_order ASC, rowid ASC")
+                .prepare("SELECT category, name, is_hidden FROM genres ORDER BY sort_order ASC, rowid ASC")
                 .map_err(|e| e.to_string())?;
             let rows = g_stmt
-                .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        GenreItem {
+                            name: row.get(1)?,
+                            is_hidden: row.get::<_, i64>(2)? != 0,
+                        },
+                    ))
+                })
                 .map_err(|e| e.to_string())?;
             for r in rows {
-                let (cat, name) = r.map_err(|e| e.to_string())?;
-                genres_by_category.entry(cat).or_default().push(name);
+                let (cat, item) = r.map_err(|e| e.to_string())?;
+                genres_by_category.entry(cat).or_default().push(item);
             }
         }
 
@@ -575,6 +603,17 @@ impl Database {
             .execute(
                 "UPDATE items SET title = ?1, updated_at = ?2 WHERE id = ?3",
                 params![title.trim(), ts, item_id],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn update_item_note(&mut self, item_id: &str, note: &str) -> Result<(), String> {
+        let ts = now_ts();
+        self.conn
+            .execute(
+                "UPDATE items SET note = ?1, updated_at = ?2 WHERE id = ?3",
+                params![note.trim(), ts, item_id],
             )
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -846,7 +885,7 @@ impl Database {
         Ok(())
     }
 
-    pub fn add_genre(&mut self, category: &str, name: &str) -> Result<(), String> {
+    pub fn add_genre(&mut self, category: &str, name: &str, is_hidden: bool) -> Result<(), String> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return Err("题材名不能为空".to_string());
@@ -861,11 +900,26 @@ impl Database {
             .unwrap_or(1);
         self.conn
             .execute(
-                "INSERT OR IGNORE INTO genres (category, name, sort_order) VALUES (?1, ?2, ?3)",
-                params![category, trimmed, next_order],
+                "INSERT OR IGNORE INTO genres (category, name, sort_order, is_hidden) VALUES (?1, ?2, ?3, ?4)",
+                params![category, trimmed, next_order, if is_hidden { 1 } else { 0 }],
             )
             .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    pub fn toggle_genre_hidden(
+        &mut self,
+        category: &str,
+        name: &str,
+        is_hidden: bool,
+    ) -> Result<AppStatePayload, String> {
+        self.conn
+            .execute(
+                "UPDATE genres SET is_hidden = ?1 WHERE category = ?2 AND name = ?3",
+                params![if is_hidden { 1 } else { 0 }, category, name.trim()],
+            )
+            .map_err(|e| e.to_string())?;
+        self.load_state()
     }
 
     pub fn rename_genre(
@@ -994,12 +1048,25 @@ impl Database {
         } else {
             state.items.into_iter().filter(|i| !i.is_hidden).collect()
         };
+        let genre_items_by_category: HashMap<String, Vec<GenreItem>> = state
+            .genres_by_category
+            .into_iter()
+            .map(|(k, v)| {
+                let filtered = if include_hidden {
+                    v
+                } else {
+                    v.into_iter().filter(|g| !g.is_hidden).collect()
+                };
+                (k, filtered)
+            })
+            .collect();
         let backup = BackupPayload {
-            version: 2,
+            version: 3,
             exported_at: now_ts(),
             items,
             custom_genres: HashMap::new(),
-            genres_by_category: state.genres_by_category,
+            genres_by_category: HashMap::new(),
+            genre_items_by_category,
         };
         serde_json::to_string_pretty(&backup).map_err(|e| e.to_string())
     }
@@ -1021,7 +1088,7 @@ impl Database {
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
         if mode == "overwrite" {
             tx.execute("DELETE FROM items", []).map_err(|e| e.to_string())?;
-            if !backup.genres_by_category.is_empty() {
+            if !backup.genre_items_by_category.is_empty() || !backup.genres_by_category.is_empty() {
                 tx.execute("DELETE FROM genres", []).map_err(|e| e.to_string())?;
             }
         }
@@ -1069,19 +1136,32 @@ impl Database {
             }
         }
 
-        let merged_genres = if !backup.genres_by_category.is_empty() {
-            &backup.genres_by_category
+        if !backup.genre_items_by_category.is_empty() {
+            for (cat, list) in &backup.genre_items_by_category {
+                let target_cat = if cat == "hidden" { "media" } else { cat.as_str() };
+                for (idx, g) in list.iter().enumerate() {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO genres (category, name, sort_order, is_hidden) VALUES (?1, ?2, ?3, ?4)",
+                        params![target_cat, g.name, (idx as i64) + 1, if g.is_hidden { 1 } else { 0 }],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
         } else {
-            &backup.custom_genres
-        };
-        for (cat, names) in merged_genres {
-            let target_cat = if cat == "hidden" { "media" } else { cat.as_str() };
-            for (idx, name) in names.iter().enumerate() {
-                tx.execute(
-                    "INSERT OR IGNORE INTO genres (category, name, sort_order) VALUES (?1, ?2, ?3)",
-                    params![target_cat, name, (idx as i64) + 1],
-                )
-                .map_err(|e| e.to_string())?;
+            let merged_genres = if !backup.genres_by_category.is_empty() {
+                &backup.genres_by_category
+            } else {
+                &backup.custom_genres
+            };
+            for (cat, names) in merged_genres {
+                let target_cat = if cat == "hidden" { "media" } else { cat.as_str() };
+                for (idx, name) in names.iter().enumerate() {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO genres (category, name, sort_order, is_hidden) VALUES (?1, ?2, ?3, 0)",
+                        params![target_cat, name, (idx as i64) + 1],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
             }
         }
 

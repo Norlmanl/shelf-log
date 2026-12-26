@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { RefreshCw, ArrowDownToLine } from "lucide-react";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 
 interface UpdateButtonProps {
+  autoCheckOnStart?: boolean;
   onNotify: (msg: string) => void;
 }
 
@@ -11,11 +12,29 @@ function isTauriEnv(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-export function UpdateButton({ onNotify }: UpdateButtonProps) {
+export function UpdateButton({ autoCheckOnStart = false, onNotify }: UpdateButtonProps) {
   const [checking, setChecking] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [progressPct, setProgressPct] = useState<number | null>(null);
   const [pendingUpdate, setPendingUpdate] = useState<Update | null>(null);
+
+  useEffect(() => {
+    if (!autoCheckOnStart || !isTauriEnv()) return;
+    let cancelled = false;
+    void check()
+      .then((u) => {
+        if (!cancelled && u) {
+          setPendingUpdate(u);
+          onNotify(`发现新版本 v${u.version}，点击右上角即可一键更新`);
+        }
+      })
+      .catch(() => {
+        // silent on startup
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [autoCheckOnStart]);
 
   const handleCheck = async () => {
     if (!isTauriEnv()) {

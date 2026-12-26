@@ -1,7 +1,7 @@
 {
   "name": "shelf-log",
   "private": true,
-  "version": "1.0.3",
+  "version": "1.1.0",
   "description": "Local-first personal tracker for TV/Movies, Manga, Novels, and Study Past Papers built with Tauri + Rust + React.",
   "type": "module",
   "scripts": {

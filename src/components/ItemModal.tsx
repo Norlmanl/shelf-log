@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { EyeOff, Globe, Link2, Loader2, Plus, Search, Trash2, X } from "lucide-react";
+import { Eye, EyeOff, Globe, Link2, Loader2, Plus, Search, Trash2, X } from "lucide-react";
 import {
   CATEGORIES,
   SERIAL_STATUS_OPTIONS,
@@ -7,10 +7,15 @@ import {
   type CategoryId,
   type SerialStatus,
 } from "../config/categories";
+import {
+  BUILTIN_SEARCH_ENGINES,
+  type CustomSearchEngine,
+} from "../hooks/useSettings";
 import { api } from "../services/api";
 import type {
   CoverSearchResult,
   CreateItemPayload,
+  GenreItem,
   RecordItem,
   UpdateItemPayload,
 } from "../types/record";
@@ -19,10 +24,14 @@ interface ItemModalProps {
   open: boolean;
   defaultCategory: CategoryId;
   defaultHidden: boolean;
+  showHiddenGlobal: boolean;
   editingItem: RecordItem | null;
-  genresByCategory: Record<string, string[]>;
+  genresByCategory: Record<string, GenreItem[]>;
+  defaultSearchEngine: string;
+  searchQueryTemplate: string;
+  customSearchEngines: CustomSearchEngine[];
   onClose: () => void;
-  onAddCustomGenre: (category: CategoryId, name: string) => Promise<void>;
+  onAddCustomGenre: (category: CategoryId, name: string, isHidden: boolean) => Promise<void>;
   onCreate: (payload: CreateItemPayload) => Promise<void>;
   onUpdate: (payload: UpdateItemPayload) => Promise<void>;
 }
@@ -31,8 +40,12 @@ export function ItemModal({
   open,
   defaultCategory,
   defaultHidden,
+  showHiddenGlobal,
   editingItem,
   genresByCategory,
+  defaultSearchEngine,
+  searchQueryTemplate,
+  customSearchEngines,
   onClose,
   onAddCustomGenre,
   onCreate,
@@ -50,7 +63,9 @@ export function ItemModal({
   const [serialStatus, setSerialStatus] = useState<SerialStatus>("");
   const [isHidden, setIsHidden] = useState(false);
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
+  const [showHiddenGenres, setShowHiddenGenres] = useState(false);
   const [customGenreInput, setCustomGenreInput] = useState("");
+  const [customGenreHidden, setCustomGenreHidden] = useState(false);
   const [coverDataUrl, setCoverDataUrl] = useState<string>("");
   const [coverTouched, setCoverTouched] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -58,6 +73,7 @@ export function ItemModal({
 
   // Online cover search & URL import
   const [showCoverSearch, setShowCoverSearch] = useState(false);
+  const [selectedEngineId, setSelectedEngineId] = useState(defaultSearchEngine);
   const [coverQuery, setCoverQuery] = useState("");
   const [searchingCovers, setSearchingCovers] = useState(false);
   const [coverResults, setCoverResults] = useState<CoverSearchResult[]>([]);
@@ -69,6 +85,9 @@ export function ItemModal({
     if (!open) return;
     setError("");
     setCustomGenreInput("");
+    setCustomGenreHidden(false);
+    setShowHiddenGenres(showHiddenGlobal);
+    setSelectedEngineId(defaultSearchEngine);
     setCoverTouched(false);
     setShowCoverSearch(false);
     setCoverResults([]);
@@ -102,13 +121,30 @@ export function ItemModal({
       setCoverDataUrl("");
       setCoverQuery("");
     }
-  }, [open, defaultCategory, defaultHidden, editingItem]);
+  }, [open, defaultCategory, defaultHidden, showHiddenGlobal, defaultSearchEngine, editingItem]);
 
   if (!open) return null;
 
   const catConfig = getCategoryConfig(category);
-  const managedGenres = genresByCategory[category] ?? catConfig.presetGenres;
-  const availableGenres = Array.from(new Set([...managedGenres, ...selectedGenres]));
+  const managedGenres: GenreItem[] =
+    genresByCategory[category] ??
+    catConfig.presetGenres.map((name) => ({ name, isHidden: false }));
+  const hiddenGenreCount = managedGenres.filter((g) => g.isHidden).length;
+  const hiddenGenreSet = new Set(
+    managedGenres.filter((g) => g.isHidden).map((g) => g.name)
+  );
+  const visibleGenreItems: GenreItem[] = [
+    ...managedGenres.filter((g) => !g.isHidden || showHiddenGenres),
+    ...selectedGenres
+      .filter((name) => !managedGenres.some((g) => g.name === name))
+      .map((name) => ({ name, isHidden: false })),
+  ];
+  const hasPickedHiddenGenre = selectedGenres.some((g) => hiddenGenreSet.has(g));
+
+  const allSearchEngines = [
+    ...BUILTIN_SEARCH_ENGINES.map((e) => ({ id: e.id, name: e.name })),
+    ...customSearchEngines.map((e) => ({ id: e.id, name: `${e.name}（自定义）` })),
+  ];
 
   const toggleGenre = (g: string) => {
     setSelectedGenres((prev) =>
@@ -119,7 +155,7 @@ export function ItemModal({
   const handleAddCustomGenre = async () => {
     const trimmed = customGenreInput.trim();
     if (!trimmed) return;
-    await onAddCustomGenre(category, trimmed);
+    await onAddCustomGenre(category, trimmed, showHiddenGenres && customGenreHidden);
     if (!selectedGenres.includes(trimmed)) {
       setSelectedGenres((prev) => [...prev, trimmed]);
     }
@@ -159,19 +195,29 @@ export function ItemModal({
   };
 
   const handleSearchCovers = async () => {
-    const q = (coverQuery.trim() || title.trim());
-    if (!q) {
+    const rawTitle = coverQuery.trim() || title.trim();
+    if (!rawTitle) {
       setCoverNotice("请先输入作品名称或搜索关键词");
       return;
     }
-    setCoverQuery(q);
+    setCoverQuery(rawTitle);
     setSearchingCovers(true);
     setCoverNotice("");
     try {
-      const results = await api.searchCoverImages(`${q} 封面 海报`);
+      const customEngine = customSearchEngines.find((e) => e.id === selectedEngineId);
+      const needsTemplate =
+        selectedEngineId === "bing_cn" || selectedEngineId === "bing_global";
+      const finalQuery = needsTemplate
+        ? (searchQueryTemplate || "{title}").replace("{title}", rawTitle)
+        : rawTitle;
+      const results = await api.searchCoverImages(
+        finalQuery,
+        selectedEngineId,
+        customEngine?.urlTemplate
+      );
       setCoverResults(results);
       if (results.length === 0) {
-        setCoverNotice("未搜到匹配封面，可尝试简化关键词或直接 Ctrl+V 粘贴图片");
+        setCoverNotice("未搜到匹配封面，可切换上方搜索引擎或直接 Ctrl+V 粘贴图片");
       }
     } catch (err) {
       setCoverNotice(String(err));
@@ -501,30 +547,65 @@ export function ItemModal({
             />
           </div>
 
-          {/* Genre Picker + Custom Genre */}
+          {/* Genre Picker + Hidden Genres Toggle + Custom Genre */}
           <div className="space-y-2">
-            <label className="block text-zinc-500 dark:text-zinc-400">
-              题材 / 标签（可多选，也可自己新增）
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-zinc-500 dark:text-zinc-400">
+                题材 / 标签（可多选，也可自己新增）
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowHiddenGenres((v) => !v)}
+                className={`px-2 py-0.5 rounded-md border text-[11px] inline-flex items-center gap-1 cursor-pointer transition ${
+                  showHiddenGenres
+                    ? "border-zinc-900 dark:border-zinc-100 text-zinc-900 dark:text-zinc-100 font-medium"
+                    : "border-dashed border-zinc-300 dark:border-zinc-700 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
+                }`}
+              >
+                {showHiddenGenres ? (
+                  <Eye className="w-3 h-3" />
+                ) : (
+                  <EyeOff className="w-3 h-3" />
+                )}
+                {showHiddenGenres
+                  ? "收起隐藏标签"
+                  : `显示隐藏标签${hiddenGenreCount > 0 ? ` (${hiddenGenreCount})` : ""}`}
+              </button>
+            </div>
             <div className="flex flex-wrap gap-1.5">
-              {availableGenres.map((g) => {
-                const active = selectedGenres.includes(g);
+              {visibleGenreItems.map((g) => {
+                const active = selectedGenres.includes(g.name);
                 return (
                   <button
-                    key={g}
+                    key={g.name}
                     type="button"
-                    onClick={() => toggleGenre(g)}
-                    className={`px-2.5 py-1 rounded-md border transition cursor-pointer ${
+                    onClick={() => toggleGenre(g.name)}
+                    className={`px-2.5 py-1 rounded-md border transition cursor-pointer inline-flex items-center gap-1 ${
                       active
                         ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100 font-medium"
+                        : g.isHidden
+                        ? "bg-zinc-50 dark:bg-zinc-950 text-zinc-500 border-dashed border-zinc-400 dark:border-zinc-600 hover:text-zinc-900 dark:hover:text-zinc-100"
                         : "bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-800 hover:text-zinc-900 dark:hover:text-zinc-100"
                     }`}
                   >
-                    {g}
+                    {g.isHidden && <EyeOff className="w-2.5 h-2.5" />}
+                    {g.name}
                   </button>
                 );
               })}
             </div>
+            {hasPickedHiddenGenre && !isHidden && (
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-[11px] text-zinc-500">
+                <span>已选隐藏标签，是否同时将此记录设为隐藏？</span>
+                <button
+                  type="button"
+                  onClick={() => setIsHidden(true)}
+                  className="text-zinc-900 dark:text-zinc-100 font-medium underline cursor-pointer shrink-0"
+                >
+                  设为隐藏记录
+                </button>
+              </div>
+            )}
             <div className="flex items-center gap-2">
               <input
                 type="text"
@@ -539,10 +620,21 @@ export function ItemModal({
                 placeholder={catConfig.placeholders.customGenre}
                 className="flex-1 px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
               />
+              {showHiddenGenres && (
+                <label className="inline-flex items-center gap-1 text-[11px] text-zinc-500 cursor-pointer shrink-0 select-none">
+                  <input
+                    type="checkbox"
+                    checked={customGenreHidden}
+                    onChange={(e) => setCustomGenreHidden(e.target.checked)}
+                    className="accent-zinc-900 dark:accent-zinc-100"
+                  />
+                  隐藏
+                </label>
+              )}
               <button
                 type="button"
                 onClick={() => void handleAddCustomGenre()}
-                className="px-3 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-medium cursor-pointer flex items-center gap-1"
+                className="px-3 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-medium cursor-pointer flex items-center gap-1 shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 新增题材
@@ -605,6 +697,18 @@ export function ItemModal({
             {showCoverSearch && (
               <div className="p-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 space-y-2">
                 <div className="flex items-center gap-1.5">
+                  <select
+                    value={selectedEngineId}
+                    onChange={(e) => setSelectedEngineId(e.target.value)}
+                    title="选择搜图引擎（可在设置里自定义或导入）"
+                    className="max-w-[135px] px-2 py-1 rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
+                  >
+                    {allSearchEngines.map((eng) => (
+                      <option key={eng.id} value={eng.id}>
+                        {eng.name}
+                      </option>
+                    ))}
+                  </select>
                   <input
                     type="text"
                     value={coverQuery}
@@ -616,13 +720,13 @@ export function ItemModal({
                       }
                     }}
                     placeholder="输入作品名搜索封面..."
-                    className="flex-1 px-2.5 py-1 rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800"
+                    className="flex-1 min-w-0 px-2.5 py-1 rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800"
                   />
                   <button
                     type="button"
                     disabled={searchingCovers}
                     onClick={() => void handleSearchCovers()}
-                    className="px-2.5 py-1 rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    className="px-2.5 py-1 rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
                   >
                     {searchingCovers ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />

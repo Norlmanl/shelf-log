@@ -4,21 +4,24 @@ import type {
   AppStatePayload,
   CoverSearchResult,
   CreateItemPayload,
+  GenreItem,
   GroupRecord,
   RecordItem,
   UnitRecord,
   UpdateItemPayload,
 } from "../types/record";
 
-const LOCAL_STORAGE_KEY = "shelflog_browser_fallback_v2";
+const LOCAL_STORAGE_KEY = "shelflog_browser_fallback_v3";
 
 function isTauriEnv(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-function defaultGenresMap(): Record<string, string[]> {
-  const map: Record<string, string[]> = {};
-  for (const c of CATEGORIES) map[c.id] = [...c.presetGenres];
+function defaultGenresMap(): Record<string, GenreItem[]> {
+  const map: Record<string, GenreItem[]> = {};
+  for (const c of CATEGORIES) {
+    map[c.id] = c.presetGenres.map((name) => ({ name, isHidden: false }));
+  }
   return map;
 }
 
@@ -46,6 +49,10 @@ export const api = {
   async getDataDir(): Promise<string> {
     if (isTauriEnv()) return invoke<string>("get_data_dir");
     return "浏览器本地存储 (localStorage)";
+  },
+
+  async openDataDir(): Promise<void> {
+    if (isTauriEnv()) return invoke<void>("open_data_dir");
   },
 
   async changeDataDir(parentDir: string): Promise<string> {
@@ -125,6 +132,16 @@ export const api = {
     const target = state.items.find((i) => i.id === itemId);
     if (target) {
       target.title = title;
+      writeLocal(state);
+    }
+  },
+
+  async updateItemNote(itemId: string, note: string): Promise<void> {
+    if (isTauriEnv()) return invoke<void>("update_item_note", { itemId, note });
+    const state = readLocal();
+    const target = state.items.find((i) => i.id === itemId);
+    if (target) {
+      target.note = note;
       writeLocal(state);
     }
   },
@@ -330,14 +347,41 @@ export const api = {
     writeLocal(state);
   },
 
-  async addCustomGenre(category: string, name: string): Promise<void> {
-    if (isTauriEnv()) return invoke<void>("add_custom_genre", { category, name });
+  async addCustomGenre(
+    category: string,
+    name: string,
+    isHidden = false
+  ): Promise<void> {
+    if (isTauriEnv()) {
+      return invoke<void>("add_custom_genre", { category, name, isHidden });
+    }
     const state = readLocal();
     const list = state.genresByCategory[category] ?? [];
-    if (!list.includes(name)) {
-      state.genresByCategory[category] = [...list, name];
+    if (!list.some((g) => g.name === name)) {
+      state.genresByCategory[category] = [...list, { name, isHidden }];
       writeLocal(state);
     }
+  },
+
+  async toggleGenreHidden(
+    category: string,
+    name: string,
+    isHidden: boolean
+  ): Promise<AppStatePayload> {
+    if (isTauriEnv()) {
+      return invoke<AppStatePayload>("toggle_genre_hidden", {
+        category,
+        name,
+        isHidden,
+      });
+    }
+    const state = readLocal();
+    const list = state.genresByCategory[category] ?? [];
+    state.genresByCategory[category] = list.map((g) =>
+      g.name === name ? { ...g, isHidden } : g
+    );
+    writeLocal(state);
+    return state;
   },
 
   async renameGenre(
@@ -354,9 +398,16 @@ export const api = {
     }
     const state = readLocal();
     const list = state.genresByCategory[category] ?? [];
-    state.genresByCategory[category] = Array.from(
-      new Set(list.map((g) => (g === oldName ? newName : g)))
-    );
+    const seen = new Set<string>();
+    const updated: GenreItem[] = [];
+    for (const g of list) {
+      const mapped = g.name === oldName ? newName : g.name;
+      if (!seen.has(mapped)) {
+        seen.add(mapped);
+        updated.push({ ...g, name: mapped });
+      }
+    }
+    state.genresByCategory[category] = updated;
     for (const item of state.items) {
       if (item.category === category && item.genres.includes(oldName)) {
         item.genres = Array.from(
@@ -375,7 +426,7 @@ export const api = {
     const state = readLocal();
     state.genresByCategory[category] = (
       state.genresByCategory[category] ?? []
-    ).filter((g) => g !== name);
+    ).filter((g) => g.name !== name);
     for (const item of state.items) {
       if (item.category === category) {
         item.genres = item.genres.filter((g) => g !== name);
@@ -385,9 +436,17 @@ export const api = {
     return state;
   },
 
-  async searchCoverImages(query: string): Promise<CoverSearchResult[]> {
+  async searchCoverImages(
+    query: string,
+    engineId = "bing_cn",
+    customUrlTemplate?: string
+  ): Promise<CoverSearchResult[]> {
     if (isTauriEnv()) {
-      return invoke<CoverSearchResult[]>("search_cover_images", { query });
+      return invoke<CoverSearchResult[]>("search_cover_images", {
+        query,
+        engineId,
+        customUrlTemplate: customUrlTemplate ?? null,
+      });
     }
     throw new Error("联网搜封面请在桌面端 .exe 中使用");
   },

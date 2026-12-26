@@ -73,6 +73,34 @@ fn get_data_dir(state: State<DbState>) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn open_data_dir(state: State<DbState>) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let dir = db.data_dir().to_path_buf();
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("无法打开文件夹: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("无法打开文件夹: {e}"))?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("无法打开文件夹: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn change_data_dir(state: State<DbState>, parent_dir: String) -> Result<String, String> {
     let trimmed = parent_dir.trim();
     if trimmed.is_empty() {
@@ -133,6 +161,12 @@ fn update_item(state: State<DbState>, payload: UpdateItemPayload) -> Result<(), 
 fn rename_item(state: State<DbState>, item_id: String, title: String) -> Result<(), String> {
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
     db.rename_item(&item_id, &title)
+}
+
+#[tauri::command]
+fn update_item_note(state: State<DbState>, item_id: String, note: String) -> Result<(), String> {
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    db.update_item_note(&item_id, &note)
 }
 
 #[tauri::command]
@@ -238,9 +272,25 @@ fn toggle_unit_done(state: State<DbState>, unit_id: String, is_done: bool) -> Re
 }
 
 #[tauri::command]
-fn add_custom_genre(state: State<DbState>, category: String, name: String) -> Result<(), String> {
+fn add_custom_genre(
+    state: State<DbState>,
+    category: String,
+    name: String,
+    is_hidden: Option<bool>,
+) -> Result<(), String> {
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
-    db.add_genre(&category, &name)
+    db.add_genre(&category, &name, is_hidden.unwrap_or(false))
+}
+
+#[tauri::command]
+fn toggle_genre_hidden(
+    state: State<DbState>,
+    category: String,
+    name: String,
+    is_hidden: bool,
+) -> Result<AppStatePayload, String> {
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    db.toggle_genre_hidden(&category, &name, is_hidden)
 }
 
 #[tauri::command]
@@ -265,8 +315,17 @@ fn delete_genre(
 }
 
 #[tauri::command]
-async fn search_cover_images(query: String) -> Result<Vec<CoverSearchResult>, String> {
-    cover_search::search_cover_images(&query).await
+async fn search_cover_images(
+    query: String,
+    engine_id: Option<String>,
+    custom_url_template: Option<String>,
+) -> Result<Vec<CoverSearchResult>, String> {
+    cover_search::search_cover_images(
+        &query,
+        engine_id.as_deref().unwrap_or("bing_cn"),
+        custom_url_template.as_deref(),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -334,11 +393,13 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_data_dir,
+            open_data_dir,
             change_data_dir,
             load_state,
             create_item,
             update_item,
             rename_item,
+            update_item_note,
             update_serial_status,
             toggle_item_hidden,
             delete_item,
@@ -355,6 +416,7 @@ pub fn run() {
             rename_unit,
             toggle_unit_done,
             add_custom_genre,
+            toggle_genre_hidden,
             rename_genre,
             delete_genre,
             search_cover_images,

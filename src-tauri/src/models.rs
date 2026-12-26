@@ -3,6 +3,14 @@ use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GenreItem {
+    pub name: String,
+    #[serde(default)]
+    pub is_hidden: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UnitRecord {
     pub id: String,
     pub group_id: String,
@@ -47,7 +55,7 @@ pub struct RecordItem {
 #[serde(rename_all = "camelCase")]
 pub struct AppStatePayload {
     pub items: Vec<RecordItem>,
-    pub genres_by_category: HashMap<String, Vec<String>>,
+    pub genres_by_category: HashMap<String, Vec<GenreItem>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -104,4 +112,6 @@ pub struct BackupPayload {
     pub custom_genres: HashMap<String, Vec<String>>,
     #[serde(default)]
     pub genres_by_category: HashMap<String, Vec<String>>,
+    #[serde(default)]
+    pub genre_items_by_category: HashMap<String, Vec<GenreItem>>,
 }

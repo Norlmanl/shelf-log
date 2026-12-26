@@ -33,9 +33,14 @@ export interface RecordItem {
   groups: GroupRecord[];
 }
 
+export interface GenreItem {
+  name: string;
+  isHidden: boolean;
+}
+
 export interface AppStatePayload {
   items: RecordItem[];
-  genresByCategory: Record<string, string[]>;
+  genresByCategory: Record<string, GenreItem[]>;
 }
 
 export interface CoverSearchResult {
