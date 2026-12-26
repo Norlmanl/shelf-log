@@ -1,6 +1,11 @@
 import { useState } from "react";
-import { ChevronDown, ChevronUp, Pencil, Trash2 } from "lucide-react";
-import { getCategoryConfig } from "../config/categories";
+import { ChevronDown, ChevronUp, Pencil, Slash, Trash2 } from "lucide-react";
+import {
+  getCategoryConfig,
+  getSerialStatusLabel,
+  nextSerialStatus,
+  type SerialStatus,
+} from "../config/categories";
 import {
   getGroupProgress,
   getItemProgress,
@@ -16,6 +21,7 @@ interface RecordCardProps {
   onToggleExpand: () => void;
   onEditItem: (item: RecordItem) => void;
   onRenameItem: (itemId: string, title: string) => void;
+  onUpdateSerialStatus: (itemId: string, status: SerialStatus) => void;
   onDeleteItem: (itemId: string) => void;
   onPreviewCover: (src: string, alt: string) => void;
   onToggleItemDone: (itemId: string, isDone: boolean) => void;
@@ -36,6 +42,7 @@ export function RecordCard({
   onToggleExpand,
   onEditItem,
   onRenameItem,
+  onUpdateSerialStatus,
   onDeleteItem,
   onPreviewCover,
   onToggleItemDone,
@@ -51,9 +58,11 @@ export function RecordCard({
 }: RecordCardProps) {
   const cat = getCategoryConfig(item.category);
   const progress = getItemProgress(item);
+  const progressPct = Math.round(progress * 100);
   const canExpand = itemCanExpand(item);
   const isExpanded = expanded && canExpand;
   const totalUnits = item.groups.reduce((acc, g) => acc + g.units.length, 0);
+  const serialLabel = getSerialStatusLabel(item.serialStatus);
 
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -165,6 +174,30 @@ export function RecordCard({
                   {item.subCategory}
                 </span>
               )}
+              {cat.supportsSerialStatus && serialLabel && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSerialStatus(
+                      item.id,
+                      nextSerialStatus(item.serialStatus)
+                    )
+                  }
+                  title="单击切换连载状态（连载中 → 已完结 → 太监）"
+                  className={`text-[11px] px-1.5 py-0.5 rounded inline-flex items-center gap-1 cursor-pointer transition hover:opacity-80 ${
+                    item.serialStatus === "ongoing"
+                      ? "border border-dashed border-zinc-400 dark:border-zinc-500 text-zinc-700 dark:text-zinc-300"
+                      : item.serialStatus === "completed"
+                      ? "border border-solid border-zinc-700 dark:border-zinc-300 text-zinc-900 dark:text-zinc-100 font-medium"
+                      : "border border-dotted border-zinc-400 dark:border-zinc-600 text-zinc-500 dark:text-zinc-400"
+                  }`}
+                >
+                  {item.serialStatus === "dropped" && (
+                    <Slash className="w-2.5 h-2.5" />
+                  )}
+                  {serialLabel}
+                </button>
+              )}
             </div>
             <div className="flex items-center gap-1.5 flex-wrap mt-1">
               {item.genres.map((g) => (
@@ -193,6 +226,7 @@ export function RecordCard({
           <span className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums mr-1">
             {item.groups.length} {cat.groupUnit}
             {totalUnits > 0 ? ` · ${totalUnits} ${cat.itemUnit}` : ""}
+            {` · ${progressPct}%`}
           </span>
 
           <button

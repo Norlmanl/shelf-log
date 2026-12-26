@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { X, Plus, Trash2 } from "lucide-react";
 import {
   CATEGORIES,
+  SERIAL_STATUS_OPTIONS,
   getCategoryConfig,
   type CategoryId,
+  type SerialStatus,
 } from "../config/categories";
 import type {
   CreateItemPayload,
@@ -43,6 +45,7 @@ export function ItemModal({
   const [unitName, setUnitName] = useState("");
   const [duration, setDuration] = useState("");
   const [note, setNote] = useState("");
+  const [serialStatus, setSerialStatus] = useState<SerialStatus>("");
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   const [customGenreInput, setCustomGenreInput] = useState("");
   const [coverDataUrl, setCoverDataUrl] = useState<string>("");
@@ -62,6 +65,7 @@ export function ItemModal({
       setTitle(editingItem.title);
       setDuration(editingItem.duration);
       setNote(editingItem.note || "");
+      setSerialStatus(editingItem.serialStatus || "");
       setSelectedGenres(editingItem.genres);
       setCoverDataUrl(editingItem.coverDataUrl || "");
     } else {
@@ -74,6 +78,7 @@ export function ItemModal({
       setUnitName("");
       setDuration("");
       setNote("");
+      setSerialStatus("");
       setSelectedGenres([]);
       setCoverDataUrl("");
     }
@@ -138,6 +143,7 @@ export function ItemModal({
           title: trimmedTitle,
           duration: duration.trim(),
           note: note.trim(),
+          serialStatus: catConfig.supportsSerialStatus ? serialStatus : "",
           genres: selectedGenres,
           coverDataUrl: coverTouched ? coverDataUrl : null,
         });
@@ -174,6 +180,7 @@ export function ItemModal({
           title: trimmedTitle,
           duration: duration.trim(),
           note: note.trim(),
+          serialStatus: catConfig.supportsSerialStatus ? serialStatus : "",
           genres: selectedGenres,
           coverDataUrl,
           groups,
@@ -335,17 +342,39 @@ export function ItemModal({
             </>
           )}
 
-          {/* Duration / Extra */}
-          <div>
-            <label className="block text-zinc-500 dark:text-zinc-400 mb-1">
-              {catConfig.placeholders.durationLabel}
-            </label>
-            <input
-              value={duration}
-              onChange={(e) => setDuration(e.target.value)}
-              placeholder={catConfig.placeholders.duration}
-              className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
-            />
+          {/* Duration & Serial Status */}
+          <div className={`grid gap-3 ${catConfig.supportsSerialStatus ? "grid-cols-2" : "grid-cols-1"}`}>
+            <div>
+              <label className="block text-zinc-500 dark:text-zinc-400 mb-1">
+                {catConfig.placeholders.durationLabel}
+              </label>
+              <input
+                value={duration}
+                onChange={(e) => setDuration(e.target.value)}
+                placeholder={catConfig.placeholders.duration}
+                className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
+              />
+            </div>
+
+            {catConfig.supportsSerialStatus && (
+              <div>
+                <label className="block text-zinc-500 dark:text-zinc-400 mb-1">
+                  连载状态（选填）
+                </label>
+                <select
+                  value={serialStatus}
+                  onChange={(e) => setSerialStatus(e.target.value as SerialStatus)}
+                  className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
+                >
+                  <option value="">未设置</option>
+                  {SERIAL_STATUS_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {/* Optional Note */}

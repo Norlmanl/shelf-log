@@ -73,6 +73,7 @@ export const api = {
       title: payload.title,
       duration: payload.duration,
       note: payload.note,
+      serialStatus: payload.serialStatus,
       genres: payload.genres,
       coverDataUrl: payload.coverDataUrl,
       createdAt: now,
@@ -94,6 +95,7 @@ export const api = {
       target.title = payload.title;
       target.duration = payload.duration;
       target.note = payload.note;
+      target.serialStatus = payload.serialStatus;
       target.genres = payload.genres;
       if (payload.coverDataUrl !== null) {
         target.coverDataUrl = payload.coverDataUrl;
@@ -109,6 +111,17 @@ export const api = {
     const target = state.items.find((i) => i.id === itemId);
     if (target) {
       target.title = title;
+      target.updatedAt = Math.floor(Date.now() / 1000);
+      writeLocal(state);
+    }
+  },
+
+  async updateSerialStatus(itemId: string, serialStatus: string): Promise<void> {
+    if (isTauriEnv()) return invoke<void>("update_serial_status", { itemId, serialStatus });
+    const state = readLocal();
+    const target = state.items.find((i) => i.id === itemId);
+    if (target) {
+      target.serialStatus = serialStatus as RecordItem["serialStatus"];
       target.updatedAt = Math.floor(Date.now() / 1000);
       writeLocal(state);
     }
@@ -292,14 +305,89 @@ export const api = {
     );
   },
 
-  async importBackupJson(jsonStr: string): Promise<AppStatePayload> {
-    if (isTauriEnv()) return invoke<AppStatePayload>("import_backup_json", { jsonStr });
+  async importBackupJson(
+    jsonStr: string,
+    mode: "merge" | "overwrite" = "merge"
+  ): Promise<AppStatePayload> {
+    if (isTauriEnv()) return invoke<AppStatePayload>("import_backup_json", { jsonStr, mode });
     const parsed = JSON.parse(jsonStr) as AppStatePayload;
+    const current = readLocal();
+    const nextItems =
+      mode === "overwrite"
+        ? parsed.items ?? []
+        : [
+            ...(parsed.items ?? []),
+            ...current.items.filter(
+              (old) => !(parsed.items ?? []).some((n) => n.id === old.id)
+            ),
+          ];
     const merged: AppStatePayload = {
-      items: parsed.items ?? [],
-      customGenres: parsed.customGenres ?? {},
+      items: nextItems,
+      customGenres:
+        mode === "overwrite"
+          ? parsed.customGenres ?? {}
+          : { ...current.customGenres, ...(parsed.customGenres ?? {}) },
     };
     writeLocal(merged);
     return merged;
+  },
+
+  async importItemsBatch(
+    items: CreateItemPayload[],
+    doneCounts: number[],
+    mode: "merge" | "overwrite" = "merge"
+  ): Promise<AppStatePayload> {
+    if (isTauriEnv()) {
+      return invoke<AppStatePayload>("import_items_batch", {
+        items,
+        doneCounts,
+        mode,
+      });
+    }
+    const state = mode === "overwrite" ? { items: [], customGenres: {} } : readLocal();
+    const now = Math.floor(Date.now() / 1000);
+    items.forEach((payload, idx) => {
+      let rem = doneCounts[idx] ?? 0;
+      const id = crypto.randomUUID();
+      const groups: GroupRecord[] = (payload.groups.length ? payload.groups : [{ name: "第 1 季", units: [] }]).map(
+        (g, gi) => {
+          const gid = crypto.randomUUID();
+          const gDone = g.units.length === 0 && rem > 0 ? (rem--, true) : false;
+          return {
+            id: gid,
+            itemId: id,
+            name: g.name,
+            isDone: gDone,
+            sortOrder: gi + 1,
+            units: g.units.map((un, ui) => {
+              const uDone = rem > 0 ? (rem--, true) : false;
+              return {
+                id: crypto.randomUUID(),
+                groupId: gid,
+                name: un,
+                isDone: uDone,
+                sortOrder: ui + 1,
+              };
+            }),
+          };
+        }
+      );
+      state.items.unshift({
+        id,
+        category: payload.category,
+        subCategory: payload.subCategory,
+        title: payload.title,
+        duration: payload.duration,
+        note: payload.note,
+        serialStatus: payload.serialStatus,
+        genres: payload.genres,
+        coverDataUrl: "",
+        createdAt: now - idx,
+        updatedAt: now,
+        groups,
+      });
+    });
+    writeLocal(state);
+    return state;
   },
 };

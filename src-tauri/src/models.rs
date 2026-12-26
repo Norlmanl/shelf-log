@@ -32,6 +32,8 @@ pub struct RecordItem {
     pub duration: String,
     #[serde(default)]
     pub note: String,
+    #[serde(default)]
+    pub serial_status: String,
     pub genres: Vec<String>,
     pub cover_data_url: String,
     pub created_at: i64,
@@ -62,6 +64,8 @@ pub struct CreateItemPayload {
     pub duration: String,
     #[serde(default)]
     pub note: String,
+    #[serde(default)]
+    pub serial_status: String,
     pub genres: Vec<String>,
     pub cover_data_url: String,
     pub groups: Vec<CreateGroupInput>,
@@ -77,6 +81,8 @@ pub struct UpdateItemPayload {
     pub duration: String,
     #[serde(default)]
     pub note: String,
+    #[serde(default)]
+    pub serial_status: String,
     pub genres: Vec<String>,
     /// None = keep existing cover; Some("") = remove cover; Some("data:...") = replace cover
     pub cover_data_url: Option<String>,

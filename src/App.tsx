@@ -1,12 +1,31 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Download, EyeOff, FolderOpen, Monitor, Moon, Plus, Search, Sun, Upload, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  EyeOff,
+  FileSpreadsheet,
+  FolderOpen,
+  Monitor,
+  Moon,
+  Plus,
+  Search,
+  Sun,
+  X,
+} from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   CATEGORIES,
+  SERIAL_STATUS_OPTIONS,
   getCategoryConfig,
   type CategoryId,
+  type SerialStatus,
 } from "./config/categories";
 import { ItemModal } from "./components/ItemModal";
+import {
+  ListTransferModal,
+  type ImportMode,
+} from "./components/ListTransferModal";
 import { ProgressCircle } from "./components/ProgressCircle";
 import { RecordCard } from "./components/RecordCard";
 import { UpdateButton } from "./components/UpdateButton";
@@ -18,8 +37,38 @@ import {
   type RecordItem,
   type UpdateItemPayload,
 } from "./types/record";
+import {
+  buildListCsv,
+  buildListMarkdown,
+  parseListCsv,
+} from "./utils/listTransfer";
 
 type StatusFilter = "all" | "unread" | "in_progress" | "done";
+type SerialFilter = "all" | Exclude<SerialStatus, "">;
+type SortBy = "default" | "alpha" | "progress";
+type SortDir = "asc" | "desc";
+
+const SORT_STORAGE_KEY = "shelflog_sort_pref_v1";
+
+function loadSortPref(): { sortBy: SortBy; sortDir: SortDir } {
+  try {
+    const raw = localStorage.getItem(SORT_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { sortBy?: SortBy; sortDir?: SortDir };
+      if (
+        (parsed.sortBy === "default" ||
+          parsed.sortBy === "alpha" ||
+          parsed.sortBy === "progress") &&
+        (parsed.sortDir === "asc" || parsed.sortDir === "desc")
+      ) {
+        return { sortBy: parsed.sortBy, sortDir: parsed.sortDir };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { sortBy: "default", sortDir: "desc" };
+}
 
 export default function App() {
   const { mode: themeMode, cycleTheme } = useTheme();
@@ -34,13 +83,21 @@ export default function App() {
   const [activeSubCat, setActiveSubCat] = useState("全部");
   const [activeGenre, setActiveGenre] = useState("全部题材");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [serialFilter, setSerialFilter] = useState<SerialFilter>("all");
+  const [sortPref, setSortPref] = useState<{ sortBy: SortBy; sortDir: SortDir }>(
+    () => loadSortPref()
+  );
   const [search, setSearch] = useState("");
   const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>({});
   const [previewCover, setPreviewCover] = useState<{ src: string; alt: string } | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<RecordItem | null>(null);
-  const importInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify(sortPref));
+  }, [sortPref]);
 
   const flash = (msg: string) => {
     setStatusMsg(msg);
@@ -112,7 +169,7 @@ export default function App() {
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return items.filter((item) => {
+    const filtered = items.filter((item) => {
       if (item.category !== activeCat) return false;
       if (
         catConfig.hasSub &&
@@ -130,6 +187,13 @@ export default function App() {
         if (statusFilter === "in_progress" && (p <= 0 || p >= 1)) return false;
         if (statusFilter === "done" && p < 1) return false;
       }
+      if (
+        catConfig.supportsSerialStatus &&
+        serialFilter !== "all" &&
+        item.serialStatus !== serialFilter
+      ) {
+        return false;
+      }
       if (q) {
         return (
           item.title.toLowerCase().includes(q) ||
@@ -140,7 +204,41 @@ export default function App() {
       }
       return true;
     });
-  }, [items, activeCat, catConfig.hasSub, activeSubCat, activeGenre, statusFilter, search]);
+
+    const list = [...filtered];
+    if (sortPref.sortBy === "alpha") {
+      list.sort((a, b) => {
+        const cmp = a.title.localeCompare(b.title, "zh-CN", {
+          numeric: true,
+          sensitivity: "base",
+        });
+        return sortPref.sortDir === "asc" ? cmp : -cmp;
+      });
+    } else if (sortPref.sortBy === "progress") {
+      list.sort((a, b) => {
+        const diff = getItemProgress(a) - getItemProgress(b);
+        if (diff !== 0) return sortPref.sortDir === "asc" ? diff : -diff;
+        return a.title.localeCompare(b.title, "zh-CN", {
+          numeric: true,
+          sensitivity: "base",
+        });
+      });
+    } else if (sortPref.sortDir === "asc") {
+      list.reverse();
+    }
+    return list;
+  }, [
+    items,
+    activeCat,
+    catConfig.hasSub,
+    catConfig.supportsSerialStatus,
+    activeSubCat,
+    activeGenre,
+    statusFilter,
+    serialFilter,
+    sortPref,
+    search,
+  ]);
 
   const handleCreate = async (payload: CreateItemPayload) => {
     const created = await api.createItem(payload);
@@ -165,6 +263,16 @@ export default function App() {
     await api.renameItem(itemId, title);
     setItems((prev) =>
       prev.map((i) => (i.id === itemId ? { ...i, title } : i))
+    );
+  };
+
+  const handleUpdateSerialStatus = async (
+    itemId: string,
+    serialStatus: SerialStatus
+  ) => {
+    await api.updateSerialStatus(itemId, serialStatus);
+    setItems((prev) =>
+      prev.map((i) => (i.id === itemId ? { ...i, serialStatus } : i))
     );
   };
 
@@ -331,35 +439,77 @@ export default function App() {
     });
   };
 
-  const handleExport = async () => {
+  const downloadTextFile = (content: string, filename: string, mime: string) => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportCsv = () => {
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const csv = buildListCsv(items);
+    downloadTextFile(
+      csv,
+      `ShelfLog-清单-${dateStr}.csv`,
+      "text/csv;charset=utf-8"
+    );
+    flash("已导出 CSV 清单文件（Excel 可直接打开）");
+  };
+
+  const handleExportMarkdown = () => {
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const md = buildListMarkdown(items);
+    downloadTextFile(
+      md,
+      `ShelfLog-清单-${dateStr}.md`,
+      "text/markdown;charset=utf-8"
+    );
+    flash("已导出 Markdown 清单文件");
+  };
+
+  const handleExportJson = async () => {
     try {
       const json = await api.exportBackupJson();
-      const blob = new Blob([json], { type: "application/json;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `shelflog-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      flash("已导出 JSON 备份文件");
+      const dateStr = new Date().toISOString().slice(0, 10);
+      downloadTextFile(
+        json,
+        `shelflog-backup-${dateStr}.json`,
+        "application/json;charset=utf-8"
+      );
+      flash("已导出完整 JSON 备份（含封面）");
     } catch (err) {
       flash(`导出失败：${String(err)}`);
     }
   };
 
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleImportFile = async (file: File, mode: ImportMode) => {
     try {
       const text = await file.text();
-      const next = await api.importBackupJson(text);
+      const lower = file.name.toLowerCase();
+      let next;
+      if (lower.endsWith(".csv")) {
+        const parsed = parseListCsv(text);
+        next = await api.importItemsBatch(
+          parsed.items,
+          parsed.doneCounts,
+          mode
+        );
+      } else {
+        next = await api.importBackupJson(text, mode);
+      }
       setItems(next.items);
       setCustomGenres(next.customGenres);
-      flash(`已导入 ${next.items.length} 条记录`);
+      flash(
+        mode === "overwrite"
+          ? `已回溯还原，共 ${next.items.length} 条记录`
+          : `已合并导入，当前共 ${next.items.length} 条记录`
+      );
     } catch (err) {
       flash(`导入失败：${String(err)}`);
-    } finally {
-      e.target.value = "";
     }
   };
 
@@ -424,29 +574,13 @@ export default function App() {
             <UpdateButton onNotify={flash} />
             <button
               type="button"
-              onClick={() => void handleExport()}
-              title="导出全部记录为 JSON（含封面）"
+              onClick={() => setTransferModalOpen(true)}
+              title="导出 CSV / Markdown 清单或导入回溯"
               className="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs flex items-center gap-1.5 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
-              导出
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              清单 / 备份
             </button>
-            <button
-              type="button"
-              onClick={() => importInputRef.current?.click()}
-              title="从 JSON 备份导入记录"
-              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs flex items-center gap-1.5 cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              导入
-            </button>
-            <input
-              ref={importInputRef}
-              type="file"
-              accept="application/json"
-              onChange={(e) => void handleImportFile(e)}
-              className="hidden"
-            />
             <button
               type="button"
               onClick={() => {
@@ -473,6 +607,7 @@ export default function App() {
                   onClick={() => {
                     setActiveCat(c.id);
                     setActiveGenre("全部题材");
+                    setSerialFilter("all");
                   }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer inline-flex items-center gap-1.5 ${
                     active
@@ -550,43 +685,125 @@ export default function App() {
           </div>
         </div>
 
-        {/* Shape-only Status Filter & Legend */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-medium text-zinc-800 dark:text-zinc-200 mr-1">
-              状态筛选：
-            </span>
-            {(
-              [
-                { id: "all", label: "全部", progress: null },
-                { id: "unread", label: "未读", progress: 0 },
-                { id: "in_progress", label: "进行中", progress: 0.5 },
-                { id: "done", label: "已读", progress: 1 },
-              ] as const
-            ).map((opt) => {
-              const active = statusFilter === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setStatusFilter(opt.id)}
-                  className={`px-2 py-0.5 rounded-md inline-flex items-center gap-1.5 transition cursor-pointer ${
-                    active
-                      ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 font-medium"
-                      : "hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
-                  }`}
-                >
-                  {opt.progress !== null && (
-                    <ProgressCircle progress={opt.progress} size={13} />
-                  )}
-                  {opt.label}
-                </button>
-              );
-            })}
+        {/* Shape-only Status Filter, Serial Status Filter & Sort Bar */}
+        <div className="space-y-2 text-xs text-zinc-500 dark:text-zinc-400 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-medium text-zinc-800 dark:text-zinc-200 mr-1">
+                进度：
+              </span>
+              {(
+                [
+                  { id: "all", label: "全部", progress: null },
+                  { id: "unread", label: "未读", progress: 0 },
+                  { id: "in_progress", label: "进行中", progress: 0.5 },
+                  { id: "done", label: "已读", progress: 1 },
+                ] as const
+              ).map((opt) => {
+                const active = statusFilter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setStatusFilter(opt.id)}
+                    className={`px-2 py-0.5 rounded-md inline-flex items-center gap-1.5 transition cursor-pointer ${
+                      active
+                        ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 font-medium"
+                        : "hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
+                    }`}
+                  >
+                    {opt.progress !== null && (
+                      <ProgressCircle progress={opt.progress} size={13} />
+                    )}
+                    {opt.label}
+                  </button>
+                );
+              })}
+
+              {catConfig.supportsSerialStatus && (
+                <>
+                  <span className="mx-1 text-zinc-300 dark:text-zinc-700">|</span>
+                  <span className="font-medium text-zinc-800 dark:text-zinc-200 mr-1">
+                    连载：
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSerialFilter("all")}
+                    className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                      serialFilter === "all"
+                        ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 font-medium"
+                        : "hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
+                    }`}
+                  >
+                    全部
+                  </button>
+                  {SERIAL_STATUS_OPTIONS.map((opt) => {
+                    const active = serialFilter === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSerialFilter(opt.id)}
+                        className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                          active
+                            ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 font-medium"
+                            : "hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <ArrowUpDown className="w-3.5 h-3.5 text-zinc-400" />
+              <select
+                value={sortPref.sortBy}
+                onChange={(e) => {
+                  const nextBy = e.target.value as SortBy;
+                  setSortPref((prev) => ({
+                    sortBy: nextBy,
+                    sortDir: nextBy === "alpha" ? "asc" : prev.sortDir,
+                  }));
+                }}
+                className="px-2 py-0.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                title="选择排序方式"
+              >
+                <option value="default">按时间</option>
+                <option value="alpha">按首字母</option>
+                <option value="progress">按进度百分比</option>
+              </select>
+              <button
+                type="button"
+                onClick={() =>
+                  setSortPref((prev) => ({
+                    ...prev,
+                    sortDir: prev.sortDir === "asc" ? "desc" : "asc",
+                  }))
+                }
+                title={sortPref.sortDir === "asc" ? "当前：升序（点击切换降序）" : "当前：降序（点击切换升序）"}
+                className="px-2 py-0.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1 cursor-pointer text-zinc-700 dark:text-zinc-300"
+              >
+                {sortPref.sortDir === "asc" ? (
+                  <>
+                    <ArrowUp className="w-3 h-3" />
+                    升序
+                  </>
+                ) : (
+                  <>
+                    <ArrowDown className="w-3 h-3" />
+                    降序
+                  </>
+                )}
+              </button>
+              <span className="text-[11px] tabular-nums ml-1">
+                共 {filteredItems.length} 条
+              </span>
+            </div>
           </div>
-          <span className="text-[11px] tabular-nums">
-            共 {filteredItems.length} 条
-          </span>
         </div>
 
         {/* List */}
@@ -614,6 +831,9 @@ export default function App() {
                   setModalOpen(true);
                 }}
                 onRenameItem={(id, title) => void handleRenameItem(id, title)}
+                onUpdateSerialStatus={(id, status) =>
+                  void handleUpdateSerialStatus(id, status)
+                }
                 onDeleteItem={(id) => void handleDeleteItem(id)}
                 onPreviewCover={(src, alt) => setPreviewCover({ src, alt })}
                 onToggleItemDone={(id, done) => void handleToggleItemDone(id, done)}
@@ -648,6 +868,16 @@ export default function App() {
         onAddCustomGenre={handleAddCustomGenre}
         onCreate={handleCreate}
         onUpdate={handleUpdate}
+      />
+
+      <ListTransferModal
+        open={transferModalOpen}
+        itemCount={items.length}
+        onClose={() => setTransferModalOpen(false)}
+        onExportCsv={handleExportCsv}
+        onExportMarkdown={handleExportMarkdown}
+        onExportJson={handleExportJson}
+        onImportFile={handleImportFile}
       />
 
       {previewCover && (

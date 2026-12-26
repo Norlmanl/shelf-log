@@ -1,4 +1,4 @@
-import type { CategoryId } from "../config/categories";
+import type { CategoryId, SerialStatus } from "../config/categories";
 
 export interface UnitRecord {
   id: string;
@@ -24,6 +24,7 @@ export interface RecordItem {
   title: string;
   duration: string;
   note: string;
+  serialStatus: SerialStatus;
   genres: string[];
   coverDataUrl: string;
   createdAt: number;
@@ -47,6 +48,7 @@ export interface CreateItemPayload {
   title: string;
   duration: string;
   note: string;
+  serialStatus: SerialStatus;
   genres: string[];
   coverDataUrl: string;
   groups: CreateGroupInput[];
@@ -59,6 +61,7 @@ export interface UpdateItemPayload {
   title: string;
   duration: string;
   note: string;
+  serialStatus: SerialStatus;
   genres: string[];
   coverDataUrl: string | null;
 }

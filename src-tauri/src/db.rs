@@ -109,6 +109,14 @@ impl Database {
                 .execute("ALTER TABLE items ADD COLUMN note TEXT NOT NULL DEFAULT ''", [])
                 .map_err(|e| format!("Failed to add note column: {e}"))?;
         }
+        if !cols.iter().any(|c| c == "serial_status") {
+            self.conn
+                .execute(
+                    "ALTER TABLE items ADD COLUMN serial_status TEXT NOT NULL DEFAULT ''",
+                    [],
+                )
+                .map_err(|e| format!("Failed to add serial_status column: {e}"))?;
+        }
         Ok(())
     }
 
@@ -165,12 +173,12 @@ impl Database {
         let mut items_stmt = self
             .conn
             .prepare(
-                "SELECT id, category, sub_category, title, duration, note, genres_json, cover_file, created_at, updated_at
+                "SELECT id, category, sub_category, title, duration, note, serial_status, genres_json, cover_file, created_at, updated_at
                  FROM items ORDER BY created_at DESC",
             )
             .map_err(|e| e.to_string())?;
 
-        let raw_items: Vec<(String, String, String, String, String, String, String, String, i64, i64)> =
+        let raw_items: Vec<(String, String, String, String, String, String, String, String, String, i64, i64)> =
             items_stmt
                 .query_map([], |row| {
                     Ok((
@@ -184,6 +192,7 @@ impl Database {
                         row.get(7)?,
                         row.get(8)?,
                         row.get(9)?,
+                        row.get(10)?,
                     ))
                 })
                 .map_err(|e| e.to_string())?
@@ -244,7 +253,7 @@ impl Database {
         }
 
         let mut items = Vec::with_capacity(raw_items.len());
-        for (id, category, sub_category, title, duration, note, genres_json, cover_file, created_at, updated_at) in
+        for (id, category, sub_category, title, duration, note, serial_status, genres_json, cover_file, created_at, updated_at) in
             raw_items
         {
             let genres: Vec<String> = serde_json::from_str(&genres_json).unwrap_or_default();
@@ -257,6 +266,7 @@ impl Database {
                 title,
                 duration,
                 note,
+                serial_status,
                 genres,
                 cover_data_url,
                 created_at,
@@ -301,8 +311,8 @@ impl Database {
 
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
         tx.execute(
-            "INSERT INTO items (id, category, sub_category, title, duration, note, genres_json, cover_file, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO items (id, category, sub_category, title, duration, note, serial_status, genres_json, cover_file, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 item_id,
                 payload.category,
@@ -310,6 +320,7 @@ impl Database {
                 payload.title.trim(),
                 payload.duration.trim(),
                 payload.note.trim(),
+                payload.serial_status.trim(),
                 genres_json,
                 cover_file,
                 ts,
@@ -365,6 +376,7 @@ impl Database {
             title: payload.title.trim().to_string(),
             duration: payload.duration.trim().to_string(),
             note: payload.note.trim().to_string(),
+            serial_status: payload.serial_status.trim().to_string(),
             genres: payload.genres,
             cover_data_url: payload.cover_data_url,
             created_at: ts,
@@ -404,18 +416,30 @@ impl Database {
 
         self.conn
             .execute(
-                "UPDATE items SET category = ?1, sub_category = ?2, title = ?3, duration = ?4, note = ?5, genres_json = ?6, cover_file = ?7, updated_at = ?8 WHERE id = ?9",
+                "UPDATE items SET category = ?1, sub_category = ?2, title = ?3, duration = ?4, note = ?5, serial_status = ?6, genres_json = ?7, cover_file = ?8, updated_at = ?9 WHERE id = ?10",
                 params![
                     payload.category,
                     payload.sub_category,
                     payload.title.trim(),
                     payload.duration.trim(),
                     payload.note.trim(),
+                    payload.serial_status.trim(),
                     genres_json,
                     new_cover_file,
                     ts,
                     payload.id
                 ],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn update_serial_status(&mut self, item_id: &str, serial_status: &str) -> Result<(), String> {
+        let ts = now_ts();
+        self.conn
+            .execute(
+                "UPDATE items SET serial_status = ?1, updated_at = ?2 WHERE id = ?3",
+                params![serial_status.trim(), ts, item_id],
             )
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -664,11 +688,10 @@ impl Database {
         serde_json::to_string_pretty(&backup).map_err(|e| e.to_string())
     }
 
-    pub fn import_backup_json(&mut self, json_str: &str) -> Result<AppStatePayload, String> {
+    pub fn import_backup_json(&mut self, json_str: &str, mode: &str) -> Result<AppStatePayload, String> {
         let backup: BackupPayload =
             serde_json::from_str(json_str).map_err(|e| format!("Invalid backup JSON: {e}"))?;
 
-        // Prepare cover files first
         let mut cover_files: Vec<String> = Vec::with_capacity(backup.items.len());
         for item in &backup.items {
             let cf = if item.cover_data_url.trim().is_empty() {
@@ -680,11 +703,15 @@ impl Database {
         }
 
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        if mode == "overwrite" {
+            tx.execute("DELETE FROM items", []).map_err(|e| e.to_string())?;
+            tx.execute("DELETE FROM custom_genres", []).map_err(|e| e.to_string())?;
+        }
         for (idx, item) in backup.items.iter().enumerate() {
             let genres_json = serde_json::to_string(&item.genres).map_err(|e| e.to_string())?;
             tx.execute(
-                "INSERT OR REPLACE INTO items (id, category, sub_category, title, duration, note, genres_json, cover_file, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                "INSERT OR REPLACE INTO items (id, category, sub_category, title, duration, note, serial_status, genres_json, cover_file, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     item.id,
                     item.category,
@@ -692,6 +719,7 @@ impl Database {
                     item.title,
                     item.duration,
                     item.note,
+                    item.serial_status,
                     genres_json,
                     cover_files[idx],
                     item.created_at,
@@ -723,6 +751,87 @@ impl Database {
                     params![cat, name],
                 )
                 .map_err(|e| e.to_string())?;
+            }
+        }
+
+        tx.commit().map_err(|e| e.to_string())?;
+        self.load_state()
+    }
+
+    pub fn import_items_batch(
+        &mut self,
+        items: Vec<CreateItemPayload>,
+        done_counts: Vec<usize>,
+        mode: &str,
+    ) -> Result<AppStatePayload, String> {
+        let ts = now_ts();
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        if mode == "overwrite" {
+            tx.execute("DELETE FROM items", []).map_err(|e| e.to_string())?;
+        }
+
+        for (idx, payload) in items.iter().enumerate() {
+            if payload.title.trim().is_empty() {
+                continue;
+            }
+            let item_id = Uuid::new_v4().to_string();
+            let genres_json = serde_json::to_string(&payload.genres).map_err(|e| e.to_string())?;
+            tx.execute(
+                "INSERT INTO items (id, category, sub_category, title, duration, note, serial_status, genres_json, cover_file, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '', ?9, ?10)",
+                params![
+                    item_id,
+                    payload.category,
+                    payload.sub_category,
+                    payload.title.trim(),
+                    payload.duration.trim(),
+                    payload.note.trim(),
+                    payload.serial_status.trim(),
+                    genres_json,
+                    ts - (idx as i64),
+                    ts
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+
+            let mut remaining_done = done_counts.get(idx).copied().unwrap_or(0);
+            let groups = if payload.groups.is_empty() {
+                vec![crate::models::CreateGroupInput {
+                    name: "第 1 季".to_string(),
+                    units: Vec::new(),
+                }]
+            } else {
+                payload.groups.clone()
+            };
+
+            for (g_idx, g_in) in groups.iter().enumerate() {
+                let group_id = Uuid::new_v4().to_string();
+                let g_done = if g_in.units.is_empty() && remaining_done > 0 {
+                    remaining_done -= 1;
+                    1
+                } else {
+                    0
+                };
+                tx.execute(
+                    "INSERT INTO groups (id, item_id, name, is_done, sort_order) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![group_id, item_id, g_in.name.trim(), g_done, (g_idx as i64) + 1],
+                )
+                .map_err(|e| e.to_string())?;
+
+                for (u_idx, u_name) in g_in.units.iter().enumerate() {
+                    let unit_id = Uuid::new_v4().to_string();
+                    let u_done = if remaining_done > 0 {
+                        remaining_done -= 1;
+                        1
+                    } else {
+                        0
+                    };
+                    tx.execute(
+                        "INSERT INTO units (id, group_id, name, is_done, sort_order) VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![unit_id, group_id, u_name.trim(), u_done, (u_idx as i64) + 1],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
             }
         }
 

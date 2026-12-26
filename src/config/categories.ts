@@ -1,5 +1,25 @@
 export type CategoryId = "media" | "manga" | "novel" | "study" | "hidden";
 
+export type SerialStatus = "" | "ongoing" | "completed" | "dropped";
+
+export const SERIAL_STATUS_OPTIONS: { id: Exclude<SerialStatus, "">; label: string }[] = [
+  { id: "ongoing", label: "连载中" },
+  { id: "completed", label: "已完结" },
+  { id: "dropped", label: "太监" },
+];
+
+export function getSerialStatusLabel(status: string): string {
+  const found = SERIAL_STATUS_OPTIONS.find((s) => s.id === status);
+  return found ? found.label : "";
+}
+
+export function nextSerialStatus(current: SerialStatus): SerialStatus {
+  if (current === "ongoing") return "completed";
+  if (current === "completed") return "dropped";
+  if (current === "dropped") return "ongoing";
+  return "ongoing";
+}
+
 export interface CategoryPlaceholders {
   title: string;
   unitCount: string;
@@ -16,6 +36,7 @@ export interface CategoryConfig {
   groupUnit: string;
   itemUnit: string;
   hasSub: boolean;
+  supportsSerialStatus: boolean;
   isHidden?: boolean;
   subCategories?: string[];
   presetGenres: string[];
@@ -29,6 +50,7 @@ export const CATEGORIES: CategoryConfig[] = [
     groupUnit: "季",
     itemUnit: "集",
     hasSub: true,
+    supportsSerialStatus: true,
     subCategories: ["全部", "电视剧", "电影", "短剧", "动画"],
     presetGenres: [
       "悬疑",
@@ -60,6 +82,7 @@ export const CATEGORIES: CategoryConfig[] = [
     groupUnit: "卷",
     itemUnit: "话",
     hasSub: false,
+    supportsSerialStatus: true,
     presetGenres: ["热血", "悬疑", "奇幻", "日常", "恋爱", "科幻", "搞笑", "治愈"],
     placeholders: {
       title: "例如：迷宫饭 / 钢之炼金术师",
@@ -77,6 +100,7 @@ export const CATEGORIES: CategoryConfig[] = [
     groupUnit: "卷",
     itemUnit: "章",
     hasSub: false,
+    supportsSerialStatus: true,
     presetGenres: ["悬疑", "科幻", "奇幻", "武侠", "历史", "都市", "言情", "推理"],
     placeholders: {
       title: "例如：三体 / 诡秘之主",
@@ -94,6 +118,7 @@ export const CATEGORIES: CategoryConfig[] = [
     groupUnit: "套卷",
     itemUnit: "题",
     hasSub: false,
+    supportsSerialStatus: false,
     presetGenres: ["数学", "物理", "化学", "计算机", "英语", "经济", "真题", "错题本"],
     placeholders: {
       title: "例如：CIE 9709 Pure Math 1 / 考研数学一",
@@ -111,6 +136,7 @@ export const CATEGORIES: CategoryConfig[] = [
     groupUnit: "分组",
     itemUnit: "条目",
     hasSub: false,
+    supportsSerialStatus: true,
     isHidden: true,
     presetGenres: ["私密", "影视", "漫画", "小说", "文档", "备忘"],
     placeholders: {

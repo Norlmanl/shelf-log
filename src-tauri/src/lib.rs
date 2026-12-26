@@ -134,6 +134,16 @@ fn rename_item(state: State<DbState>, item_id: String, title: String) -> Result<
 }
 
 #[tauri::command]
+fn update_serial_status(
+    state: State<DbState>,
+    item_id: String,
+    serial_status: String,
+) -> Result<(), String> {
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    db.update_serial_status(&item_id, &serial_status)
+}
+
+#[tauri::command]
 fn delete_item(state: State<DbState>, item_id: String) -> Result<(), String> {
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
     db.delete_item(&item_id)
@@ -216,9 +226,24 @@ fn export_backup_json(state: State<DbState>) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn import_backup_json(state: State<DbState>, json_str: String) -> Result<AppStatePayload, String> {
+fn import_backup_json(
+    state: State<DbState>,
+    json_str: String,
+    mode: Option<String>,
+) -> Result<AppStatePayload, String> {
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
-    db.import_backup_json(&json_str)
+    db.import_backup_json(&json_str, mode.as_deref().unwrap_or("merge"))
+}
+
+#[tauri::command]
+fn import_items_batch(
+    state: State<DbState>,
+    items: Vec<CreateItemPayload>,
+    done_counts: Vec<usize>,
+    mode: Option<String>,
+) -> Result<AppStatePayload, String> {
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    db.import_items_batch(items, done_counts, mode.as_deref().unwrap_or("merge"))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -256,6 +281,7 @@ pub fn run() {
             create_item,
             update_item,
             rename_item,
+            update_serial_status,
             delete_item,
             add_group,
             delete_group,
@@ -270,6 +296,7 @@ pub fn run() {
             add_custom_genre,
             export_backup_json,
             import_backup_json,
+            import_items_batch,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
