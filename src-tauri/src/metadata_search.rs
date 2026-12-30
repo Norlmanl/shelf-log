@@ -13,6 +13,7 @@ pub struct MetadataSearchCandidate {
     pub cover_url: String,
     pub summary: String,
     pub episode_hint: String,
+    pub is_adult: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -34,6 +35,7 @@ pub struct MetadataDetailResult {
     pub genres: Vec<String>,
     pub cover_url: String,
     pub groups: Vec<ImportedGroupSpec>,
+    pub is_adult: bool,
 }
 
 fn percent_encode(input: &str) -> String {
@@ -48,6 +50,15 @@ fn percent_encode(input: &str) -> String {
         }
     }
     out
+}
+
+fn has_cjk(input: &str) -> bool {
+    input.chars().any(|c| {
+        matches!(
+            c as u32,
+            0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0x3040..=0x30FF | 0xAC00..=0xD7AF
+        )
+    })
 }
 
 fn strip_html(input: &str) -> String {
@@ -74,18 +85,57 @@ fn strip_html(input: &str) -> String {
 fn build_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(14))
-        .user_agent("ShelfLog/1.1.2 (https://github.com/Norlmanl/shelf-log)")
+        .user_agent("ShelfLog/1.1.3 (https://github.com/Norlmanl/shelf-log)")
         .build()
         .map_err(|e| format!("初始化网络客户端失败: {e}"))
 }
 
-async fn get_json(client: &reqwest::Client, url: &str) -> Result<serde_json::Value, String> {
-    let resp = client
-        .get(url)
-        .header("Accept", "application/json")
-        .send()
+async fn get_json_with_auth(
+    client: &reqwest::Client,
+    url: &str,
+    bearer_token: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let mut req = client.get(url).header("Accept", "application/json");
+    if let Some(tok) = bearer_token {
+        let t = tok.trim();
+        if !t.is_empty() {
+            req = req.header("Authorization", format!("Bearer {t}"));
+        }
+    }
+    let resp = req.send().await.map_err(|e| format!("网络请求失败: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("接口返回 HTTP {}", resp.status()));
+    }
+    let text = resp
+        .text()
         .await
-        .map_err(|e| format!("网络请求失败: {e}"))?;
+        .map_err(|e| format!("读取响应失败: {e}"))?;
+    serde_json::from_str(&text).map_err(|e| format!("解析 JSON 失败: {e}"))
+}
+
+async fn get_json(client: &reqwest::Client, url: &str) -> Result<serde_json::Value, String> {
+    get_json_with_auth(client, url, None).await
+}
+
+async fn post_json_with_auth(
+    client: &reqwest::Client,
+    url: &str,
+    body: &serde_json::Value,
+    bearer_token: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let body_str = serde_json::to_string(body).map_err(|e| format!("序列化请求失败: {e}"))?;
+    let mut req = client
+        .post(url)
+        .header("Accept", "application/json")
+        .header("Content-Type", "application/json")
+        .body(body_str);
+    if let Some(tok) = bearer_token {
+        let t = tok.trim();
+        if !t.is_empty() {
+            req = req.header("Authorization", format!("Bearer {t}"));
+        }
+    }
+    let resp = req.send().await.map_err(|e| format!("网络请求失败: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("接口返回 HTTP {}", resp.status()));
     }
@@ -102,7 +152,94 @@ async fn search_bangumi(
     client: &reqwest::Client,
     query: &str,
     category: &str,
+    bangumi_token: Option<&str>,
+    allow_nsfw: bool,
 ) -> Result<Vec<MetadataSearchCandidate>, String> {
+    let token_clean = bangumi_token.map(str::trim).filter(|s| !s.is_empty());
+
+    // When NSFW is allowed and user provided a Bangumi Access Token, use v0 POST search with nsfw=true
+    if allow_nsfw && token_clean.is_some() {
+        let types: Vec<i64> = match category {
+            "manga" | "novel" => vec![1],
+            _ => vec![2, 6],
+        };
+        let body = serde_json::json!({
+            "keyword": query,
+            "filter": {
+                "type": types,
+                "nsfw": true
+            }
+        });
+        let url = "https://api.bgm.tv/v0/search/subjects?limit=12";
+        if let Ok(val) = post_json_with_auth(client, url, &body, token_clean).await {
+            let mut results = Vec::new();
+            if let Some(list) = val.get("data").and_then(|v| v.as_array()) {
+                for item in list {
+                    let id = item.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                    if id == 0 {
+                        continue;
+                    }
+                    let raw_name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    let cn_name = item
+                        .get("name_cn")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    let title = if !cn_name.is_empty() { cn_name } else { raw_name }.to_string();
+                    let original_title = if !cn_name.is_empty() && raw_name != cn_name {
+                        raw_name.to_string()
+                    } else {
+                        String::new()
+                    };
+                    let date = item.get("date").and_then(|v| v.as_str()).unwrap_or("");
+                    let year = date.chars().take(4).collect::<String>();
+                    let subject_type = item.get("type").and_then(|v| v.as_i64()).unwrap_or(2);
+                    let sub_category = match subject_type {
+                        2 => "动画".to_string(),
+                        6 => "电视剧".to_string(),
+                        _ => String::new(),
+                    };
+                    let eps = item.get("eps").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let episode_hint = if subject_type == 1 {
+                        "书籍/漫画".to_string()
+                    } else if eps > 0 {
+                        format!("{eps} 集")
+                    } else {
+                        sub_category.clone()
+                    };
+                    let cover_url = item
+                        .get("images")
+                        .and_then(|im| im.get("large").or_else(|| im.get("common")))
+                        .or_else(|| item.get("image"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .replace("http://", "https://");
+                    let summary = item
+                        .get("summary")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let is_adult = item.get("nsfw").and_then(|v| v.as_bool()).unwrap_or(false);
+
+                    results.push(MetadataSearchCandidate {
+                        source: "bangumi".to_string(),
+                        external_id: id.to_string(),
+                        title,
+                        original_title,
+                        year,
+                        sub_category,
+                        cover_url,
+                        summary,
+                        episode_hint,
+                        is_adult,
+                    });
+                }
+            }
+            return Ok(results);
+        }
+    }
+
     let encoded = percent_encode(query);
     let type_filter = match category {
         "manga" | "novel" => "&type=1",
@@ -111,7 +248,7 @@ async fn search_bangumi(
     let url = format!(
         "https://api.bgm.tv/search/subject/{encoded}?responseGroup=large&max_results=10{type_filter}"
     );
-    let val = get_json(client, &url).await?;
+    let val = get_json_with_auth(client, &url, token_clean).await?;
     let mut results = Vec::new();
     if let Some(list) = val.get("list").and_then(|v| v.as_array()) {
         for item in list {
@@ -163,6 +300,7 @@ async fn search_bangumi(
                 .unwrap_or("")
                 .trim()
                 .to_string();
+            let is_adult = item.get("nsfw").and_then(|v| v.as_bool()).unwrap_or(false);
 
             results.push(MetadataSearchCandidate {
                 source: "bangumi".to_string(),
@@ -174,6 +312,7 @@ async fn search_bangumi(
                 cover_url,
                 summary,
                 episode_hint,
+                is_adult,
             });
         }
     }
@@ -184,9 +323,11 @@ async fn detail_bangumi(
     client: &reqwest::Client,
     id: &str,
     category: &str,
+    bangumi_token: Option<&str>,
 ) -> Result<MetadataDetailResult, String> {
+    let token_clean = bangumi_token.map(str::trim).filter(|s| !s.is_empty());
     let subj_url = format!("https://api.bgm.tv/v0/subjects/{id}");
-    let val = get_json(client, &subj_url).await?;
+    let val = get_json_with_auth(client, &subj_url, token_clean).await?;
 
     let raw_name = val.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
     let cn_name = val
@@ -215,6 +356,8 @@ async fn detail_bangumi(
         String::new()
     };
 
+    let is_adult = val.get("nsfw").and_then(|v| v.as_bool()).unwrap_or(false);
+
     let summary = val
         .get("summary")
         .and_then(|v| v.as_str())
@@ -240,7 +383,6 @@ async fn detail_bangumi(
         }
     }
 
-    // Extract duration or author from infobox if present
     let mut duration = String::new();
     if let Some(infobox) = val.get("infobox").and_then(|v| v.as_array()) {
         for entry in infobox {
@@ -265,11 +407,10 @@ async fn detail_bangumi(
         _ => "季",
     };
 
-    // Fetch episode list for anime/TV
     let mut units = Vec::new();
     if subject_type != 1 {
         let ep_url = format!("https://api.bgm.tv/v0/episodes?subject_id={id}&type=0&limit=100");
-        if let Ok(ep_val) = get_json(client, &ep_url).await {
+        if let Ok(ep_val) = get_json_with_auth(client, &ep_url, token_clean).await {
             if let Some(arr) = ep_val.get("data").and_then(|v| v.as_array()) {
                 for (idx, ep) in arr.iter().enumerate() {
                     let sort = ep
@@ -332,6 +473,251 @@ async fn detail_bangumi(
         genres,
         cover_url,
         groups,
+        is_adult,
+    })
+}
+
+// ---------------- Chinese Wikipedia + Wikidata -> TVMaze Auto-Bridge ----------------
+
+async fn search_wiki_cn(
+    client: &reqwest::Client,
+    query: &str,
+) -> Result<Vec<MetadataSearchCandidate>, String> {
+    let encoded = percent_encode(query);
+    let url = format!(
+        "https://zh.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch={encoded}&gsrlimit=8&prop=pageprops|pageimages|extracts&exintro=1&explaintext=1&exchars=200&piprop=thumbnail&pithumbsize=320&format=json&utf8=1"
+    );
+    let val = get_json(client, &url).await?;
+    let mut indexed: Vec<(i64, MetadataSearchCandidate)> = Vec::new();
+    if let Some(pages) = val
+        .get("query")
+        .and_then(|q| q.get("pages"))
+        .and_then(|p| p.as_object())
+    {
+        for (_pid, page) in pages {
+            let title = page
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if title.is_empty() {
+                continue;
+            }
+            let index = page.get("index").and_then(|v| v.as_i64()).unwrap_or(99);
+            let qid = page
+                .get("pageprops")
+                .and_then(|pp| pp.get("wikibase_item"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let cover_url = page
+                .get("thumbnail")
+                .and_then(|t| t.get("source"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let summary = page
+                .get("extract")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let hint = if !qid.is_empty() {
+                "维基中文·可桥接剧集".to_string()
+            } else {
+                "维基中文".to_string()
+            };
+
+            indexed.push((
+                index,
+                MetadataSearchCandidate {
+                    source: "wiki_cn".to_string(),
+                    external_id: format!("{title}||{qid}"),
+                    title,
+                    original_title: String::new(),
+                    year: String::new(),
+                    sub_category: String::new(),
+                    cover_url,
+                    summary,
+                    episode_hint: hint,
+                    is_adult: false,
+                },
+            ));
+        }
+    }
+    indexed.sort_by_key(|(idx, _)| *idx);
+    Ok(indexed.into_iter().map(|(_, c)| c).collect())
+}
+
+async fn detail_wiki_cn(
+    client: &reqwest::Client,
+    packed_id: &str,
+    category: &str,
+) -> Result<MetadataDetailResult, String> {
+    let mut parts = packed_id.splitn(2, "||");
+    let raw_title = parts.next().unwrap_or("").trim();
+    let qid = parts.next().unwrap_or("").trim();
+
+    let title_enc = percent_encode(raw_title);
+    let wiki_url = format!(
+        "https://zh.wikipedia.org/w/api.php?action=query&titles={title_enc}&prop=pageimages|extracts&exintro=1&explaintext=1&exchars=500&piprop=thumbnail&pithumbsize=600&format=json&utf8=1"
+    );
+    let mut cn_title = raw_title
+        .split('（')
+        .next()
+        .unwrap_or(raw_title)
+        .split('(')
+        .next()
+        .unwrap_or(raw_title)
+        .trim()
+        .to_string();
+    let mut cn_summary = String::new();
+    let mut wiki_cover = String::new();
+
+    if let Ok(wval) = get_json(client, &wiki_url).await {
+        if let Some(pages) = wval
+            .get("query")
+            .and_then(|q| q.get("pages"))
+            .and_then(|p| p.as_object())
+        {
+            if let Some((_, page)) = pages.iter().next() {
+                if let Some(t) = page.get("title").and_then(|v| v.as_str()) {
+                    let clean = t
+                        .split('（')
+                        .next()
+                        .unwrap_or(t)
+                        .split('(')
+                        .next()
+                        .unwrap_or(t)
+                        .trim();
+                    if !clean.is_empty() {
+                        cn_title = clean.to_string();
+                    }
+                }
+                cn_summary = page
+                    .get("extract")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                wiki_cover = page
+                    .get("thumbnail")
+                    .and_then(|t| t.get("source"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+            }
+        }
+    }
+
+    // Query Wikidata for English label + IMDb ID (P345)
+    let mut en_label = String::new();
+    let mut imdb_id = String::new();
+    if !qid.is_empty() {
+        let wd_url = format!(
+            "https://www.wikidata.org/w/api.php?action=wbgetentities&ids={qid}&props=labels|claims&languages=en&format=json"
+        );
+        if let Ok(wd_val) = get_json(client, &wd_url).await {
+            if let Some(ent) = wd_val.get("entities").and_then(|e| e.get(qid)) {
+                en_label = ent
+                    .get("labels")
+                    .and_then(|l| l.get("en"))
+                    .and_then(|v| v.get("value"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                imdb_id = ent
+                    .get("claims")
+                    .and_then(|c| c.get("P345"))
+                    .and_then(|arr| arr.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|s| s.get("mainsnak"))
+                    .and_then(|m| m.get("datavalue"))
+                    .and_then(|dv| dv.get("value"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+            }
+        }
+    }
+
+    // Bridge to TVMaze when category is media to retrieve full multi-season + episode list
+    if category == "media" {
+        let mut tvmaze_id: Option<String> = None;
+        if !imdb_id.is_empty() {
+            let lookup_url = format!(
+                "https://api.tvmaze.com/lookup/shows?imdb={}",
+                percent_encode(&imdb_id)
+            );
+            if let Ok(show) = get_json(client, &lookup_url).await {
+                if let Some(id) = show.get("id").and_then(|v| v.as_i64()) {
+                    tvmaze_id = Some(id.to_string());
+                }
+            }
+        }
+        if tvmaze_id.is_none() && !en_label.is_empty() {
+            let single_url = format!(
+                "https://api.tvmaze.com/singlesearch/shows?q={}",
+                percent_encode(&en_label)
+            );
+            if let Ok(show) = get_json(client, &single_url).await {
+                if let Some(id) = show.get("id").and_then(|v| v.as_i64()) {
+                    tvmaze_id = Some(id.to_string());
+                }
+            }
+        }
+
+        if let Some(tid) = tvmaze_id {
+            if let Ok(mut tv_detail) = detail_tvmaze(client, &tid).await {
+                let orig = if !en_label.is_empty() {
+                    en_label
+                } else {
+                    tv_detail.title.clone()
+                };
+                tv_detail.title = cn_title;
+                tv_detail.original_title = orig;
+                if !cn_summary.is_empty() {
+                    tv_detail.summary = cn_summary;
+                }
+                if tv_detail.cover_url.is_empty() {
+                    tv_detail.cover_url = wiki_cover;
+                }
+                return Ok(tv_detail);
+            }
+        }
+    }
+
+    let sub_category = if category == "media" {
+        if cn_summary.contains("电影") || cn_summary.contains("電影") {
+            "电影".to_string()
+        } else if cn_summary.contains("动画") || cn_summary.contains("動畫") {
+            "动画".to_string()
+        } else {
+            "电视剧".to_string()
+        }
+    } else {
+        String::new()
+    };
+    let group_word = if category == "media" { "季" } else { "卷" };
+
+    Ok(MetadataDetailResult {
+        title: cn_title,
+        original_title: en_label,
+        sub_category,
+        serial_status: String::new(),
+        duration: String::new(),
+        summary: cn_summary,
+        genres: Vec::new(),
+        cover_url: wiki_cover,
+        groups: vec![ImportedGroupSpec {
+            name: format!("第 1 {group_word}"),
+            units: Vec::new(),
+        }],
+        is_adult: false,
     })
 }
 
@@ -387,6 +773,7 @@ async fn search_tvmaze(
                 cover_url,
                 summary,
                 episode_hint: status.to_string(),
+                is_adult: false,
             });
         }
     }
@@ -491,6 +878,7 @@ async fn detail_tvmaze(client: &reqwest::Client, id: &str) -> Result<MetadataDet
         genres,
         cover_url,
         groups,
+        is_adult: false,
     })
 }
 
@@ -575,6 +963,7 @@ async fn search_itunes(
                 cover_url,
                 summary,
                 episode_hint,
+                is_adult: false,
             });
         }
     }
@@ -689,6 +1078,7 @@ async fn detail_itunes(
             name: format!("第 1 {group_word}"),
             units,
         }],
+        is_adult: false,
     })
 }
 
@@ -743,6 +1133,7 @@ async fn search_openlibrary(
                 cover_url,
                 summary: String::new(),
                 episode_hint: author,
+                is_adult: false,
             });
         }
     }
@@ -802,6 +1193,7 @@ async fn detail_openlibrary(
             name: "第 1 卷".to_string(),
             units: Vec::new(),
         }],
+        is_adult: false,
     })
 }
 
@@ -811,14 +1203,16 @@ async fn search_tmdb(
     client: &reqwest::Client,
     query: &str,
     api_key: &str,
+    allow_nsfw: bool,
 ) -> Result<Vec<MetadataSearchCandidate>, String> {
     if api_key.trim().is_empty() {
-        return Err("请先在「设置 → 封面与搜图」填写免费 TMDB API Key，或切换 Bangumi / TVMaze / iTunes".to_string());
+        return Err("请先在「设置 → 封面与资料库」填写免费 TMDB API Key，或切换 中文维基 / Bangumi / TVMaze".to_string());
     }
     let encoded = percent_encode(query);
     let key_enc = percent_encode(api_key.trim());
+    let adult_flag = if allow_nsfw { "true" } else { "false" };
     let url = format!(
-        "https://api.themoviedb.org/3/search/multi?api_key={key_enc}&language=zh-CN&query={encoded}"
+        "https://api.themoviedb.org/3/search/multi?api_key={key_enc}&language=zh-CN&include_adult={adult_flag}&query={encoded}"
     );
     let val = get_json(client, &url).await?;
     let mut results = Vec::new();
@@ -869,6 +1263,7 @@ async fn search_tmdb(
                 .unwrap_or("")
                 .trim()
                 .to_string();
+            let is_adult = item.get("adult").and_then(|v| v.as_bool()).unwrap_or(false);
 
             results.push(MetadataSearchCandidate {
                 source: "tmdb".to_string(),
@@ -880,6 +1275,7 @@ async fn search_tmdb(
                 cover_url,
                 summary,
                 episode_hint: sub_category,
+                is_adult,
             });
         }
     }
@@ -918,6 +1314,7 @@ async fn detail_tmdb(
         .trim()
         .to_string();
     let original_title = if orig != title { orig } else { String::new() };
+    let is_adult = val.get("adult").and_then(|v| v.as_bool()).unwrap_or(false);
     let genres: Vec<String> = val
         .get("genres")
         .and_then(|v| v.as_array())
@@ -994,7 +1391,6 @@ async fn detail_tmdb(
                     .unwrap_or_else(|| format!("第 {s_num} 季"));
                 let ep_count = s.get("episode_count").and_then(|v| v.as_i64()).unwrap_or(0) as usize;
                 let mut units = Vec::new();
-                // Fetch real Chinese episode names for up to first 4 seasons to stay fast
                 if groups.len() < 4 && ep_count > 0 && ep_count <= 100 {
                     let s_url = format!(
                         "https://api.themoviedb.org/3/tv/{id}/season/{s_num}?api_key={key_enc}&language=zh-CN"
@@ -1040,6 +1436,7 @@ async fn detail_tmdb(
         genres,
         cover_url,
         groups,
+        is_adult,
     })
 }
 
@@ -1048,6 +1445,8 @@ pub async fn search_metadata(
     source: &str,
     category: &str,
     tmdb_api_key: Option<&str>,
+    bangumi_token: Option<&str>,
+    allow_nsfw: bool,
 ) -> Result<Vec<MetadataSearchCandidate>, String> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
@@ -1055,11 +1454,19 @@ pub async fn search_metadata(
     }
     let client = build_client()?;
     match source {
-        "tvmaze" => search_tvmaze(&client, trimmed).await,
+        "wiki_cn" => search_wiki_cn(&client, trimmed).await,
+        "tvmaze" => {
+            let direct = search_tvmaze(&client, trimmed).await?;
+            if direct.is_empty() && has_cjk(trimmed) {
+                search_wiki_cn(&client, trimmed).await
+            } else {
+                Ok(direct)
+            }
+        }
         "itunes" => search_itunes(&client, trimmed, category).await,
         "openlibrary" => search_openlibrary(&client, trimmed).await,
-        "tmdb" => search_tmdb(&client, trimmed, tmdb_api_key.unwrap_or("")).await,
-        _ => search_bangumi(&client, trimmed, category).await,
+        "tmdb" => search_tmdb(&client, trimmed, tmdb_api_key.unwrap_or(""), allow_nsfw).await,
+        _ => search_bangumi(&client, trimmed, category, bangumi_token, allow_nsfw).await,
     }
 }
 
@@ -1068,13 +1475,15 @@ pub async fn fetch_metadata_detail(
     external_id: &str,
     category: &str,
     tmdb_api_key: Option<&str>,
+    bangumi_token: Option<&str>,
 ) -> Result<MetadataDetailResult, String> {
     let client = build_client()?;
     match source {
+        "wiki_cn" => detail_wiki_cn(&client, external_id, category).await,
         "tvmaze" => detail_tvmaze(&client, external_id).await,
         "itunes" => detail_itunes(&client, external_id, category).await,
         "openlibrary" => detail_openlibrary(&client, external_id).await,
         "tmdb" => detail_tmdb(&client, external_id, tmdb_api_key.unwrap_or("")).await,
-        _ => detail_bangumi(&client, external_id, category).await,
+        _ => detail_bangumi(&client, external_id, category, bangumi_token).await,
     }
 }

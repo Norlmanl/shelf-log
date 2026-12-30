@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  ClipboardPaste,
   ExternalLink,
   Eye,
   EyeOff,
@@ -36,6 +37,7 @@ import type {
   UpdateItemPayload,
 } from "../types/record";
 import { matchExistingGenres } from "../utils/genreMap";
+import { parseShareText } from "../utils/textParser";
 
 interface ItemModalProps {
   open: boolean;
@@ -52,6 +54,9 @@ interface ItemModalProps {
   googleCx: string;
   defaultMetadataSource: string;
   tmdbApiKey: string;
+  bangumiToken: string;
+  allowNsfwMetadata: boolean;
+  blurNsfwPreview: boolean;
   onClose: () => void;
   onAddCustomGenre: (category: CategoryId, name: string, isHidden: boolean) => Promise<void>;
   onCreate: (payload: CreateItemPayload) => Promise<void>;
@@ -73,6 +78,9 @@ export function ItemModal({
   googleCx,
   defaultMetadataSource,
   tmdbApiKey,
+  bangumiToken,
+  allowNsfwMetadata,
+  blurNsfwPreview,
   onClose,
   onAddCustomGenre,
   onCreate,
@@ -108,6 +116,10 @@ export function ItemModal({
   const [coverUrlInput, setCoverUrlInput] = useState("");
   const [coverNotice, setCoverNotice] = useState("");
 
+  // Local share-text smart parser (红果短剧 / 番茄小说 / 分享文案)
+  const [showTextParser, setShowTextParser] = useState(false);
+  const [shareTextInput, setShareTextInput] = useState("");
+
   // Metadata search & selective import
   const [showMetaSearch, setShowMetaSearch] = useState(false);
   const [metaSource, setMetaSource] = useState(defaultMetadataSource);
@@ -139,6 +151,8 @@ export function ItemModal({
     setCoverUrlInput("");
     setCoverNotice("");
     setShowMetaSearch(false);
+    setShowTextParser(false);
+    setShareTextInput("");
     setMetaSource(defaultMetadataSource);
     setMetaCandidates([]);
     setMetaNotice("");
@@ -356,6 +370,41 @@ export function ItemModal({
     }
   };
 
+  const effectiveAllowNsfw = allowNsfwMetadata && showHiddenGlobal;
+  const shouldBlurThumbnails = effectiveAllowNsfw && blurNsfwPreview;
+
+  const handleParseShareText = () => {
+    const raw = shareTextInput.trim();
+    if (!raw) return;
+    const parsed = parseShareText(
+      raw,
+      category,
+      managedGenres.map((g) => g.name)
+    );
+    if (parsed.title) setTitle(parsed.title);
+    if (catConfig.hasSub && parsed.subCategory) setSubCategory(parsed.subCategory);
+    if (catConfig.supportsSerialStatus && parsed.serialStatus) {
+      setSerialStatus(parsed.serialStatus);
+    }
+    if (parsed.duration) setDuration(parsed.duration);
+    if (parsed.note) setNote(parsed.note);
+    if (parsed.genres.length > 0) {
+      setSelectedGenres((prev) => Array.from(new Set([...prev, ...parsed.genres])));
+    }
+    if (!editingItem && parsed.unitCount !== null) {
+      setImportedGroups(null);
+      setGroupCount("1");
+      setUnitCount(String(parsed.unitCount));
+    }
+    setShowTextParser(false);
+    setShareTextInput("");
+    setMetaNotice(
+      `已本地解析文案：${parsed.title || "未识别标题"}${
+        parsed.unitCount ? `（${parsed.unitCount}${catConfig.itemUnit}）` : ""
+      }`
+    );
+  };
+
   const runMetadataSearch = async (overrideSource?: string) => {
     const src = overrideSource ?? metaSource;
     if (overrideSource) setMetaSource(overrideSource);
@@ -368,7 +417,14 @@ export function ItemModal({
     setSearchingMeta(true);
     setMetaNotice("");
     try {
-      const list = await api.searchMetadata(q, src, category, tmdbApiKey);
+      const list = await api.searchMetadata(
+        q,
+        src,
+        category,
+        tmdbApiKey,
+        bangumiToken,
+        effectiveAllowNsfw
+      );
       setMetaCandidates(list);
       if (list.length === 0) {
         setMetaNotice("当前资料库未搜到匹配作品，可点击下方按钮一键切换其他资料库重试");
@@ -389,7 +445,8 @@ export function ItemModal({
         candidate.source,
         candidate.externalId,
         category,
-        tmdbApiKey
+        tmdbApiKey,
+        bangumiToken
       );
 
       if (importFields.title && detail.title) {
@@ -436,8 +493,17 @@ export function ItemModal({
         }
       }
 
+      const isNsfw = Boolean(candidate.isAdult || detail.isAdult);
+      if (isNsfw) {
+        setIsHidden(true);
+      }
+
       setShowMetaSearch(false);
-      setMetaNotice(`已导入「${detail.title || candidate.title}」的公开资料`);
+      setMetaNotice(
+        `已导入「${detail.title || candidate.title}」的公开资料${
+          isNsfw ? "（已自动勾选隐藏）" : ""
+        }`
+      );
     } catch (err) {
       setMetaNotice(`拉取详情失败：${String(err)}`);
     } finally {
@@ -613,20 +679,35 @@ export function ItemModal({
                 {catConfig.label}名称 <span className="text-red-500">*</span>
               </label>
               {category !== "study" && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !showMetaSearch;
-                    setShowMetaSearch(next);
-                    if (next && !metaQuery && title.trim()) {
-                      setMetaQuery(title.trim());
-                    }
-                  }}
-                  className="px-2 py-0.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1 cursor-pointer font-medium"
-                >
-                  <Sparkles className="w-3 h-3" />
-                  {showMetaSearch ? "收起搜资料" : "按名称搜资料导入"}
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowTextParser((v) => !v);
+                      setShowMetaSearch(false);
+                    }}
+                    className="px-2 py-0.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1 cursor-pointer"
+                    title="粘贴红果短剧、番茄小说等分享文案，纯本地解析填表"
+                  >
+                    <ClipboardPaste className="w-3 h-3" />
+                    {showTextParser ? "收起解析" : "粘贴文案解析"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !showMetaSearch;
+                      setShowMetaSearch(next);
+                      setShowTextParser(false);
+                      if (next && !metaQuery && title.trim()) {
+                        setMetaQuery(title.trim());
+                      }
+                    }}
+                    className="px-2 py-0.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1 cursor-pointer font-medium"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    {showMetaSearch ? "收起搜资料" : "按名称搜资料导入"}
+                  </button>
+                </div>
               )}
             </div>
             <input
@@ -642,6 +723,38 @@ export function ItemModal({
                 <span>
                   本地已存在同名记录「{duplicateMatch.title}」（{getCategoryConfig(duplicateMatch.category).label}），请注意避免重复添加。
                 </span>
+              </div>
+            )}
+
+            {showTextParser && category !== "study" && (
+              <div className="p-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 space-y-2">
+                <p className="text-[11px] text-zinc-500">
+                  纯本地解析（不联网爬虫）：粘贴红果短剧、番茄小说、B站等分享文案，自动提取片名、短剧分类、集数、连载状态、题材与简介。
+                </p>
+                <textarea
+                  rows={3}
+                  value={shareTextInput}
+                  onChange={(e) => setShareTextInput(e.target.value)}
+                  placeholder="例如：正在红果短剧看《某某短剧》全80集已完结，都市爽剧反转不断..."
+                  className="w-full px-2.5 py-1.5 rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 resize-none"
+                />
+                <div className="flex justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowTextParser(false)}
+                    className="px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-800 text-zinc-500 cursor-pointer"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!shareTextInput.trim()}
+                    onClick={handleParseShareText}
+                    className="px-2.5 py-1 rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 font-medium cursor-pointer disabled:opacity-40"
+                  >
+                    一键解析填入表单
+                  </button>
+                </div>
               </div>
             )}
 
@@ -724,6 +837,12 @@ export function ItemModal({
                   ))}
                 </div>
 
+                {effectiveAllowNsfw && (
+                  <p className="text-[11px] text-zinc-500">
+                    已联动隐藏模式：允许检索分级条目（导入时自动勾选隐藏{shouldBlurThumbnails ? " · 缩略图已启用模糊预览，悬停清晰" : ""}）
+                  </p>
+                )}
+
                 {metaNotice && (
                   <div className="space-y-1.5">
                     <p className="text-[11px] text-zinc-500">{metaNotice}</p>
@@ -763,7 +882,11 @@ export function ItemModal({
                             <img
                               src={c.coverUrl}
                               alt={c.title}
-                              className="w-9 h-12 object-cover rounded border border-zinc-200 dark:border-zinc-700 shrink-0"
+                              className={`w-9 h-12 object-cover rounded border border-zinc-200 dark:border-zinc-700 shrink-0 ${
+                                shouldBlurThumbnails || (c.isAdult && blurNsfwPreview)
+                                  ? "blur-sm hover:blur-none transition"
+                                  : ""
+                              }`}
                               loading="lazy"
                             />
                           ) : (
@@ -772,6 +895,11 @@ export function ItemModal({
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               <span className="font-medium truncate">{c.title}</span>
+                              {c.isAdult && (
+                                <span className="text-[10px] px-1 rounded border border-zinc-400 dark:border-zinc-600 text-zinc-600 dark:text-zinc-300 shrink-0">
+                                  18+
+                                </span>
+                              )}
                               {c.year && (
                                 <span className="text-[11px] text-zinc-400 shrink-0">
                                   ({c.year})
@@ -1204,7 +1332,11 @@ export function ItemModal({
                           <img
                             src={img.thumbUrl}
                             alt={img.title}
-                            className="w-full h-full object-cover"
+                            className={`w-full h-full object-cover ${
+                              shouldBlurThumbnails
+                                ? "blur-sm hover:blur-none transition"
+                                : ""
+                            }`}
                             loading="lazy"
                           />
                           {isDownloading && (

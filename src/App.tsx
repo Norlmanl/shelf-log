@@ -57,7 +57,7 @@ import {
   parseListCsv,
 } from "./utils/listTransfer";
 
-const APP_VERSION = "1.1.2";
+const APP_VERSION = "1.1.3";
 
 type StatusFilter = "all" | "unread" | "in_progress" | "done";
 type SerialFilter = "all" | Exclude<SerialStatus, "">;
@@ -1213,6 +1213,9 @@ export default function App() {
         googleCx={settings.googleCx}
         defaultMetadataSource={settings.defaultMetadataSource}
         tmdbApiKey={settings.tmdbApiKey}
+        bangumiToken={settings.bangumiToken}
+        allowNsfwMetadata={settings.allowNsfwMetadata}
+        blurNsfwPreview={settings.blurNsfwPreview}
         onClose={() => setModalOpen(false)}
         onAddCustomGenre={handleAddCustomGenre}
         onCreate={handleCreate}

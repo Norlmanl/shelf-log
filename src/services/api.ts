@@ -473,7 +473,9 @@ export const api = {
     query: string,
     source = "bangumi",
     category = "media",
-    tmdbApiKey?: string
+    tmdbApiKey?: string,
+    bangumiToken?: string,
+    allowNsfw = false
   ): Promise<MetadataSearchCandidate[]> {
     if (isTauriEnv()) {
       return invoke<MetadataSearchCandidate[]>("search_metadata", {
@@ -481,6 +483,8 @@ export const api = {
         source,
         category,
         tmdbApiKey: tmdbApiKey ?? null,
+        bangumiToken: bangumiToken ?? null,
+        allowNsfw,
       });
     }
     throw new Error("联网搜资料请在桌面端 .exe 中使用");
@@ -490,7 +494,8 @@ export const api = {
     source: string,
     externalId: string,
     category = "media",
-    tmdbApiKey?: string
+    tmdbApiKey?: string,
+    bangumiToken?: string
   ): Promise<MetadataDetailResult> {
     if (isTauriEnv()) {
       return invoke<MetadataDetailResult>("fetch_metadata_detail", {
@@ -498,6 +503,7 @@ export const api = {
         externalId,
         category,
         tmdbApiKey: tmdbApiKey ?? null,
+        bangumiToken: bangumiToken ?? null,
       });
     }
     throw new Error("联网拉取资料详情请在桌面端 .exe 中使用");

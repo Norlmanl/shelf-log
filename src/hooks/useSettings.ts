@@ -36,6 +36,9 @@ export interface AppSettings {
   googleCx: string;
   defaultMetadataSource: string;
   tmdbApiKey: string;
+  bangumiToken: string;
+  allowNsfwMetadata: boolean;
+  blurNsfwPreview: boolean;
   hiddenShortcut: ShortcutConfig;
   defaultBatchAdd: number;
   defaultBatchDelete: number;
@@ -55,7 +58,8 @@ export const BUILTIN_SEARCH_ENGINES: { id: string; name: string; desc: string }[
 
 export const BUILTIN_METADATA_SOURCES: { id: string; name: string; desc: string }[] = [
   { id: "bangumi", name: "Bangumi 番组计划", desc: "免 Key · 动画/漫画/轻小说/日剧（含单集中文名）" },
-  { id: "tvmaze", name: "TVMaze", desc: "免 Key · 美剧/英剧（含精准分季与每集名）" },
+  { id: "wiki_cn", name: "中文维基（自动桥接剧集）", desc: "免 Key · 搜中文译名（如老友记）自动补全分季与中文简介" },
+  { id: "tvmaze", name: "TVMaze", desc: "免 Key · 美剧/英剧（中文名自动走维基桥接）" },
   { id: "itunes", name: "iTunes 资料库", desc: "免 Key · 电影/剧集/电子书（含时长与简介）" },
   { id: "openlibrary", name: "Open Library", desc: "免 Key · 小说与图书（含作者与简介）" },
   { id: "tmdb", name: "TMDB（需填 Key）", desc: "国剧/韩剧/电影资料最全（中文简介与分季）" },
@@ -81,6 +85,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   googleCx: "",
   defaultMetadataSource: "bangumi",
   tmdbApiKey: "",
+  bangumiToken: "",
+  allowNsfwMetadata: false,
+  blurNsfwPreview: true,
   hiddenShortcut: { ctrl: true, shift: true, alt: false, key: "h" },
   defaultBatchAdd: 10,
   defaultBatchDelete: 5,

@@ -59,6 +59,7 @@ export interface MetadataSearchCandidate {
   coverUrl: string;
   summary: string;
   episodeHint: string;
+  isAdult?: boolean;
 }
 
 export interface MetadataDetailResult {
@@ -71,6 +72,7 @@ export interface MetadataDetailResult {
   genres: string[];
   coverUrl: string;
   groups: CreateGroupInput[];
+  isAdult?: boolean;
 }
 
 export interface CreateGroupInput {

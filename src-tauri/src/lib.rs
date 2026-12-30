@@ -375,12 +375,16 @@ async fn search_metadata(
     source: Option<String>,
     category: Option<String>,
     tmdb_api_key: Option<String>,
+    bangumi_token: Option<String>,
+    allow_nsfw: Option<bool>,
 ) -> Result<Vec<MetadataSearchCandidate>, String> {
     metadata_search::search_metadata(
         &query,
         source.as_deref().unwrap_or("bangumi"),
         category.as_deref().unwrap_or("media"),
         tmdb_api_key.as_deref(),
+        bangumi_token.as_deref(),
+        allow_nsfw.unwrap_or(false),
     )
     .await
 }
@@ -391,12 +395,14 @@ async fn fetch_metadata_detail(
     external_id: String,
     category: Option<String>,
     tmdb_api_key: Option<String>,
+    bangumi_token: Option<String>,
 ) -> Result<MetadataDetailResult, String> {
     metadata_search::fetch_metadata_detail(
         &source,
         &external_id,
         category.as_deref().unwrap_or("media"),
         tmdb_api_key.as_deref(),
+        bangumi_token.as_deref(),
     )
     .await
 }

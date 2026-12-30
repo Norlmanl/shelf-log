@@ -410,6 +410,43 @@ export function SettingsModal({
                     placeholder="TMDB API Key（选填，填写后可解锁 TMDB 中文影视资料导入）"
                     className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
                   />
+                  <input
+                    type="password"
+                    value={settings.bangumiToken}
+                    onChange={(e) =>
+                      onUpdateSettings({ bangumiToken: e.target.value })
+                    }
+                    placeholder="Bangumi Access Token（选填，开启下方 NSFW 开关后可检索分级条目）"
+                    className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
+                  />
+                  <div className="space-y-1.5 pt-1">
+                    <label className="flex items-center justify-between gap-3 cursor-pointer select-none">
+                      <span className="text-zinc-700 dark:text-zinc-300">
+                        允许 NSFW 资料搜索（仅在按快捷键开启隐藏模式后生效，导入时自动勾选隐藏）
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={settings.allowNsfwMetadata}
+                        onChange={(e) =>
+                          onUpdateSettings({ allowNsfwMetadata: e.target.checked })
+                        }
+                        className="accent-zinc-900 dark:accent-zinc-100"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-3 cursor-pointer select-none">
+                      <span className="text-zinc-500">
+                        NSFW 模式下候选缩略图默认模糊预览（鼠标悬停时清晰显示）
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={settings.blurNsfwPreview}
+                        onChange={(e) =>
+                          onUpdateSettings({ blurNsfwPreview: e.target.checked })
+                        }
+                        className="accent-zinc-900 dark:accent-zinc-100"
+                      />
+                    </label>
+                  </div>
                 </div>
 
                 <div className="space-y-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
