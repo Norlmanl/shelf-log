@@ -1,5 +1,18 @@
 import { useEffect, useState } from "react";
-import { ExternalLink, Eye, EyeOff, Globe, Link2, Loader2, Plus, Search, Trash2, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Globe,
+  Link2,
+  Loader2,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   CATEGORIES,
   SERIAL_STATUS_OPTIONS,
@@ -8,17 +21,21 @@ import {
   type SerialStatus,
 } from "../config/categories";
 import {
+  BUILTIN_METADATA_SOURCES,
   BUILTIN_SEARCH_ENGINES,
   type CustomSearchEngine,
 } from "../hooks/useSettings";
 import { api } from "../services/api";
 import type {
   CoverSearchResult,
+  CreateGroupInput,
   CreateItemPayload,
   GenreItem,
+  MetadataSearchCandidate,
   RecordItem,
   UpdateItemPayload,
 } from "../types/record";
+import { matchExistingGenres } from "../utils/genreMap";
 
 interface ItemModalProps {
   open: boolean;
@@ -26,12 +43,15 @@ interface ItemModalProps {
   defaultHidden: boolean;
   showHiddenGlobal: boolean;
   editingItem: RecordItem | null;
+  existingItems: RecordItem[];
   genresByCategory: Record<string, GenreItem[]>;
   defaultSearchEngine: string;
   searchQueryTemplate: string;
   customSearchEngines: CustomSearchEngine[];
   googleApiKey: string;
   googleCx: string;
+  defaultMetadataSource: string;
+  tmdbApiKey: string;
   onClose: () => void;
   onAddCustomGenre: (category: CategoryId, name: string, isHidden: boolean) => Promise<void>;
   onCreate: (payload: CreateItemPayload) => Promise<void>;
@@ -44,12 +64,15 @@ export function ItemModal({
   defaultHidden,
   showHiddenGlobal,
   editingItem,
+  existingItems,
   genresByCategory,
   defaultSearchEngine,
   searchQueryTemplate,
   customSearchEngines,
   googleApiKey,
   googleCx,
+  defaultMetadataSource,
+  tmdbApiKey,
   onClose,
   onAddCustomGenre,
   onCreate,
@@ -85,6 +108,24 @@ export function ItemModal({
   const [coverUrlInput, setCoverUrlInput] = useState("");
   const [coverNotice, setCoverNotice] = useState("");
 
+  // Metadata search & selective import
+  const [showMetaSearch, setShowMetaSearch] = useState(false);
+  const [metaSource, setMetaSource] = useState(defaultMetadataSource);
+  const [metaQuery, setMetaQuery] = useState("");
+  const [searchingMeta, setSearchingMeta] = useState(false);
+  const [importingMetaId, setImportingMetaId] = useState<string | null>(null);
+  const [metaCandidates, setMetaCandidates] = useState<MetadataSearchCandidate[]>([]);
+  const [metaNotice, setMetaNotice] = useState("");
+  const [importedGroups, setImportedGroups] = useState<CreateGroupInput[] | null>(null);
+  const [importFields, setImportFields] = useState({
+    title: true,
+    cover: true,
+    summary: true,
+    genres: true,
+    meta: true,
+    groups: true,
+  });
+
   useEffect(() => {
     if (!open) return;
     setError("");
@@ -97,6 +138,30 @@ export function ItemModal({
     setCoverResults([]);
     setCoverUrlInput("");
     setCoverNotice("");
+    setShowMetaSearch(false);
+    setMetaSource(defaultMetadataSource);
+    setMetaCandidates([]);
+    setMetaNotice("");
+    setImportedGroups(null);
+    setImportFields(
+      editingItem
+        ? {
+            title: false,
+            cover: true,
+            summary: true,
+            genres: false,
+            meta: false,
+            groups: false,
+          }
+        : {
+            title: true,
+            cover: true,
+            summary: true,
+            genres: true,
+            meta: true,
+            groups: true,
+          }
+    );
 
     if (editingItem) {
       setCategory(editingItem.category);
@@ -109,6 +174,7 @@ export function ItemModal({
       setSelectedGenres(editingItem.genres);
       setCoverDataUrl(editingItem.coverDataUrl || "");
       setCoverQuery(editingItem.title);
+      setMetaQuery(editingItem.title);
     } else {
       setCategory(defaultCategory);
       setSubCategory("电视剧");
@@ -124,8 +190,17 @@ export function ItemModal({
       setSelectedGenres([]);
       setCoverDataUrl("");
       setCoverQuery("");
+      setMetaQuery("");
     }
-  }, [open, defaultCategory, defaultHidden, showHiddenGlobal, defaultSearchEngine, editingItem]);
+  }, [
+    open,
+    defaultCategory,
+    defaultHidden,
+    showHiddenGlobal,
+    defaultSearchEngine,
+    defaultMetadataSource,
+    editingItem,
+  ]);
 
   if (!open) return null;
 
@@ -281,6 +356,107 @@ export function ItemModal({
     }
   };
 
+  const runMetadataSearch = async (overrideSource?: string) => {
+    const src = overrideSource ?? metaSource;
+    if (overrideSource) setMetaSource(overrideSource);
+    const q = metaQuery.trim() || title.trim();
+    if (!q) {
+      setMetaNotice("请先输入作品名称进行搜索");
+      return;
+    }
+    setMetaQuery(q);
+    setSearchingMeta(true);
+    setMetaNotice("");
+    try {
+      const list = await api.searchMetadata(q, src, category, tmdbApiKey);
+      setMetaCandidates(list);
+      if (list.length === 0) {
+        setMetaNotice("当前资料库未搜到匹配作品，可点击下方按钮一键切换其他资料库重试");
+      }
+    } catch (err) {
+      setMetaCandidates([]);
+      setMetaNotice(String(err));
+    } finally {
+      setSearchingMeta(false);
+    }
+  };
+
+  const handleImportCandidate = async (candidate: MetadataSearchCandidate) => {
+    setImportingMetaId(candidate.externalId);
+    setMetaNotice("");
+    try {
+      const detail = await api.fetchMetadataDetail(
+        candidate.source,
+        candidate.externalId,
+        category,
+        tmdbApiKey
+      );
+
+      if (importFields.title && detail.title) {
+        setTitle(detail.title);
+      }
+      if (importFields.meta) {
+        if (catConfig.hasSub && detail.subCategory) {
+          setSubCategory(detail.subCategory);
+        }
+        if (catConfig.supportsSerialStatus && detail.serialStatus) {
+          setSerialStatus(detail.serialStatus);
+        }
+        if (detail.duration) {
+          setDuration(detail.duration);
+        }
+      }
+      if (importFields.summary && detail.summary) {
+        const prefix =
+          detail.originalTitle && detail.originalTitle !== detail.title
+            ? `原名：${detail.originalTitle}\n`
+            : "";
+        setNote(`${prefix}${detail.summary}`);
+      }
+      if (importFields.genres && detail.genres.length > 0) {
+        const existingNames = managedGenres.map((g) => g.name);
+        const matched = matchExistingGenres(detail.genres, existingNames);
+        if (matched.length > 0) {
+          setSelectedGenres((prev) => Array.from(new Set([...prev, ...matched])));
+        }
+      }
+      if (!editingItem && importFields.groups && detail.groups.length > 0) {
+        setImportedGroups(detail.groups);
+        setGroupCount(String(detail.groups.length));
+        const firstUnits = detail.groups[0]?.units.length ?? 0;
+        setUnitCount(firstUnits > 0 ? String(firstUnits) : "");
+      }
+      if (importFields.cover && detail.coverUrl) {
+        try {
+          const dataUrl = await api.fetchCoverDataUrl(detail.coverUrl);
+          setCoverDataUrl(dataUrl);
+          setCoverTouched(true);
+        } catch {
+          // cover download failure shouldn't block metadata import
+        }
+      }
+
+      setShowMetaSearch(false);
+      setMetaNotice(`已导入「${detail.title || candidate.title}」的公开资料`);
+    } catch (err) {
+      setMetaNotice(`拉取详情失败：${String(err)}`);
+    } finally {
+      setImportingMetaId(null);
+    }
+  };
+
+  const duplicateMatch = title.trim()
+    ? existingItems.find(
+        (i) =>
+          i.id !== editingItem?.id &&
+          i.title.trim().toLowerCase() === title.trim().toLowerCase()
+      )
+    : undefined;
+
+  const importedTotalUnits = importedGroups
+    ? importedGroups.reduce((acc, g) => acc + g.units.length, 0)
+    : 0;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedTitle = title.trim();
@@ -314,23 +490,26 @@ export function ItemModal({
         const trimmedGName = groupName.trim();
         const trimmedUName = unitName.trim();
 
-        const groups = Array.from({ length: gCount }, (_, gi) => {
-          const gNum = gi + 1;
-          const units = Array.from({ length: uCount }, (_, ui) => {
-            const uNum = ui + 1;
-            return trimmedUName
-              ? `${trimmedUName} ${uNum}`
-              : `第 ${uNum} ${catConfig.itemUnit}`;
-          });
-          return {
-            name: trimmedGName
-              ? gCount > 1
-                ? `${trimmedGName} ${gNum}`
-                : trimmedGName
-              : `第 ${gNum} ${catConfig.groupUnit}`,
-            units,
-          };
-        });
+        const groups =
+          importedGroups && importedGroups.length > 0
+            ? importedGroups
+            : Array.from({ length: gCount }, (_, gi) => {
+                const gNum = gi + 1;
+                const units = Array.from({ length: uCount }, (_, ui) => {
+                  const uNum = ui + 1;
+                  return trimmedUName
+                    ? `${trimmedUName} ${uNum}`
+                    : `第 ${uNum} ${catConfig.itemUnit}`;
+                });
+                return {
+                  name: trimmedGName
+                    ? gCount > 1
+                      ? `${trimmedGName} ${gNum}`
+                      : trimmedGName
+                    : `第 ${gNum} ${catConfig.groupUnit}`,
+                  units,
+                };
+              });
 
         await onCreate({
           category,
@@ -427,11 +606,29 @@ export function ItemModal({
             )}
           </div>
 
-          {/* Title */}
-          <div>
-            <label className="block text-zinc-500 dark:text-zinc-400 mb-1">
-              {catConfig.label}名称 <span className="text-red-500">*</span>
-            </label>
+          {/* Title + Search Metadata Import */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-zinc-500 dark:text-zinc-400">
+                {catConfig.label}名称 <span className="text-red-500">*</span>
+              </label>
+              {category !== "study" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !showMetaSearch;
+                    setShowMetaSearch(next);
+                    if (next && !metaQuery && title.trim()) {
+                      setMetaQuery(title.trim());
+                    }
+                  }}
+                  className="px-2 py-0.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1 cursor-pointer font-medium"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  {showMetaSearch ? "收起搜资料" : "按名称搜资料导入"}
+                </button>
+              )}
+            </div>
             <input
               required
               value={title}
@@ -439,70 +636,265 @@ export function ItemModal({
               placeholder={catConfig.placeholders.title}
               className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-300"
             />
+            {duplicateMatch && (
+              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-dashed border-zinc-400 dark:border-zinc-600 bg-zinc-50 dark:bg-zinc-950 text-[11px] text-zinc-600 dark:text-zinc-300">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  本地已存在同名记录「{duplicateMatch.title}」（{getCategoryConfig(duplicateMatch.category).label}），请注意避免重复添加。
+                </span>
+              </div>
+            )}
+
+            {showMetaSearch && category !== "study" && (
+              <div className="p-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 space-y-2">
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={metaSource}
+                    onChange={(e) => setMetaSource(e.target.value)}
+                    className="max-w-[130px] px-2 py-1 rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs"
+                  >
+                    {BUILTIN_METADATA_SOURCES.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={metaQuery}
+                    onChange={(e) => setMetaQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void runMetadataSearch();
+                      }
+                    }}
+                    placeholder="输入中/英文名称搜索公开资料..."
+                    className="flex-1 min-w-0 px-2.5 py-1 rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800"
+                  />
+                  <button
+                    type="button"
+                    disabled={searchingMeta}
+                    onClick={() => void runMetadataSearch()}
+                    className="px-2.5 py-1 rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    {searchingMeta ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Search className="w-3.5 h-3.5" />
+                    )}
+                    搜资料
+                  </button>
+                </div>
+
+                {/* Selective Import Fields */}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-500">
+                  <span className="font-medium text-zinc-700 dark:text-zinc-300">
+                    导入字段：
+                  </span>
+                  {(
+                    [
+                      { key: "title", label: "名称" },
+                      { key: "cover", label: "封面" },
+                      { key: "summary", label: "简介备注" },
+                      { key: "genres", label: "匹配题材" },
+                      { key: "meta", label: "分类/时长/连载" },
+                      ...(!editingItem
+                        ? [{ key: "groups", label: "季集与真实集名" }]
+                        : []),
+                    ] as { key: keyof typeof importFields; label: string }[]
+                  ).map((f) => (
+                    <label
+                      key={f.key}
+                      className="inline-flex items-center gap-1 cursor-pointer select-none"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={importFields[f.key]}
+                        onChange={(e) =>
+                          setImportFields((prev) => ({
+                            ...prev,
+                            [f.key]: e.target.checked,
+                          }))
+                        }
+                        className="accent-zinc-900 dark:accent-zinc-100"
+                      />
+                      {f.label}
+                    </label>
+                  ))}
+                </div>
+
+                {metaNotice && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] text-zinc-500">{metaNotice}</p>
+                    {metaCandidates.length === 0 && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="text-[11px] text-zinc-400">换源重试：</span>
+                        {BUILTIN_METADATA_SOURCES.filter((s) => s.id !== metaSource).map(
+                          (s) => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => void runMetadataSearch(s.id)}
+                              className="px-2 py-0.5 rounded border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] cursor-pointer"
+                            >
+                              {s.name}
+                            </button>
+                          )
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {metaCandidates.length > 0 && (
+                  <div className="max-h-56 overflow-y-auto divide-y divide-zinc-200 dark:divide-zinc-800 border border-zinc-200 dark:border-zinc-800 rounded-md bg-white dark:bg-zinc-900">
+                    {metaCandidates.map((c) => {
+                      const busy = importingMetaId === c.externalId;
+                      return (
+                        <button
+                          key={`${c.source}-${c.externalId}`}
+                          type="button"
+                          disabled={!!importingMetaId}
+                          onClick={() => void handleImportCandidate(c)}
+                          className="w-full p-2 flex items-center gap-2.5 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/60 cursor-pointer disabled:opacity-50"
+                        >
+                          {c.coverUrl ? (
+                            <img
+                              src={c.coverUrl}
+                              alt={c.title}
+                              className="w-9 h-12 object-cover rounded border border-zinc-200 dark:border-zinc-700 shrink-0"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <div className="w-9 h-12 rounded border border-dashed border-zinc-300 dark:border-zinc-700 shrink-0" />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-medium truncate">{c.title}</span>
+                              {c.year && (
+                                <span className="text-[11px] text-zinc-400 shrink-0">
+                                  ({c.year})
+                                </span>
+                              )}
+                              {c.episodeHint && (
+                                <span className="text-[10px] px-1.5 py-0.2 rounded border border-zinc-200 dark:border-zinc-700 text-zinc-500 shrink-0">
+                                  {c.episodeHint}
+                                </span>
+                              )}
+                            </div>
+                            {c.originalTitle && (
+                              <div className="text-[11px] text-zinc-400 truncate">
+                                {c.originalTitle}
+                              </div>
+                            )}
+                            {c.summary && (
+                              <div className="text-[11px] text-zinc-500 line-clamp-1 mt-0.5">
+                                {c.summary}
+                              </div>
+                            )}
+                          </div>
+                          {busy ? (
+                            <Loader2 className="w-4 h-4 animate-spin shrink-0 text-zinc-500" />
+                          ) : (
+                            <span className="text-[11px] px-2 py-0.5 rounded bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 shrink-0">
+                              导入
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!showMetaSearch && metaNotice && (
+              <p className="text-[11px] text-zinc-500">{metaNotice}</p>
+            )}
           </div>
 
           {/* Season/Group & Episode/Unit counts (only on Create) */}
-          {!editingItem && (
-            <>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-zinc-500 dark:text-zinc-400 mb-1">
-                    {catConfig.groupUnit}数（必填）{" "}
-                    <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={100}
-                    required
-                    value={groupCount}
-                    onChange={(e) => setGroupCount(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
-                  />
+          {!editingItem &&
+            (importedGroups ? (
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950">
+                <div className="text-xs">
+                  <span className="font-medium">
+                    已导入季集结构：{importedGroups.length} {catConfig.groupUnit}
+                    {importedTotalUnits > 0
+                      ? ` · 共 ${importedTotalUnits} ${catConfig.itemUnit}（含真实名称）`
+                      : ""}
+                  </span>
                 </div>
-                <div>
-                  <label className="block text-zinc-500 dark:text-zinc-400 mb-1">
-                    每{catConfig.groupUnit}
-                    {catConfig.itemUnit}数（选填，留空可后续再加）
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={500}
-                    value={unitCount}
-                    onChange={(e) => setUnitCount(e.target.value)}
-                    placeholder={catConfig.placeholders.unitCount}
-                    className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
-                  />
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setImportedGroups(null)}
+                  className="text-[11px] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 underline cursor-pointer shrink-0"
+                >
+                  清除改手动填
+                </button>
               </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-zinc-500 dark:text-zinc-400 mb-1">
+                      {catConfig.groupUnit}数（必填）{" "}
+                      <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      required
+                      value={groupCount}
+                      onChange={(e) => setGroupCount(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-zinc-500 dark:text-zinc-400 mb-1">
+                      每{catConfig.groupUnit}
+                      {catConfig.itemUnit}数（选填，留空可后续再加）
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={500}
+                      value={unitCount}
+                      onChange={(e) => setUnitCount(e.target.value)}
+                      placeholder={catConfig.placeholders.unitCount}
+                      className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
+                    />
+                  </div>
+                </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-zinc-500 dark:text-zinc-400 mb-1">
-                    {catConfig.groupUnit}名（选填）
-                  </label>
-                  <input
-                    value={groupName}
-                    onChange={(e) => setGroupName(e.target.value)}
-                    placeholder={catConfig.placeholders.groupName}
-                    className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
-                  />
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-zinc-500 dark:text-zinc-400 mb-1">
+                      {catConfig.groupUnit}名（选填）
+                    </label>
+                    <input
+                      value={groupName}
+                      onChange={(e) => setGroupName(e.target.value)}
+                      placeholder={catConfig.placeholders.groupName}
+                      className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-zinc-500 dark:text-zinc-400 mb-1">
+                      {catConfig.itemUnit}名前缀（选填）
+                    </label>
+                    <input
+                      value={unitName}
+                      onChange={(e) => setUnitName(e.target.value)}
+                      placeholder={catConfig.placeholders.unitName}
+                      className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-zinc-500 dark:text-zinc-400 mb-1">
-                    {catConfig.itemUnit}名前缀（选填）
-                  </label>
-                  <input
-                    value={unitName}
-                    onChange={(e) => setUnitName(e.target.value)}
-                    placeholder={catConfig.placeholders.unitName}
-                    className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
-                  />
-                </div>
-              </div>
-            </>
-          )}
+              </>
+            ))}
 
           {/* Duration & Serial Status */}
           <div className={`grid gap-3 ${catConfig.supportsSerialStatus ? "grid-cols-2" : "grid-cols-1"}`}>

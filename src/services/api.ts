@@ -6,6 +6,8 @@ import type {
   CreateItemPayload,
   GenreItem,
   GroupRecord,
+  MetadataDetailResult,
+  MetadataSearchCandidate,
   RecordItem,
   UnitRecord,
   UpdateItemPayload,
@@ -465,6 +467,40 @@ export const api = {
       return invoke<string>("fetch_cover_data_url", { url });
     }
     throw new Error("联网下载封面请在桌面端 .exe 中使用");
+  },
+
+  async searchMetadata(
+    query: string,
+    source = "bangumi",
+    category = "media",
+    tmdbApiKey?: string
+  ): Promise<MetadataSearchCandidate[]> {
+    if (isTauriEnv()) {
+      return invoke<MetadataSearchCandidate[]>("search_metadata", {
+        query,
+        source,
+        category,
+        tmdbApiKey: tmdbApiKey ?? null,
+      });
+    }
+    throw new Error("联网搜资料请在桌面端 .exe 中使用");
+  },
+
+  async fetchMetadataDetail(
+    source: string,
+    externalId: string,
+    category = "media",
+    tmdbApiKey?: string
+  ): Promise<MetadataDetailResult> {
+    if (isTauriEnv()) {
+      return invoke<MetadataDetailResult>("fetch_metadata_detail", {
+        source,
+        externalId,
+        category,
+        tmdbApiKey: tmdbApiKey ?? null,
+      });
+    }
+    throw new Error("联网拉取资料详情请在桌面端 .exe 中使用");
   },
 
   async exportBackupJson(includeHidden = true): Promise<string> {

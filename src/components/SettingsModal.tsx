@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  BUILTIN_METADATA_SOURCES,
   BUILTIN_SEARCH_ENGINES,
   DEFAULT_VIEW_BY_CATEGORY,
   formatShortcut,
@@ -198,7 +199,7 @@ export function SettingsModal({
             {(
               [
                 { id: "display", label: "外观与显示", icon: Sliders },
-                { id: "search", label: "封面与搜图", icon: Globe },
+                { id: "search", label: "封面与资料库", icon: Globe },
                 { id: "privacy", label: "交互与隐私", icon: Shield },
                 { id: "storage", label: "存储与更新", icon: FolderOpen },
               ] as const
@@ -380,6 +381,34 @@ export function SettingsModal({
                     }
                     placeholder="{title} 封面 海报"
                     className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
+                  />
+                </div>
+
+                <div className="space-y-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+                  <div className="font-medium text-zinc-800 dark:text-zinc-200">
+                    按名称导入资料 · 默认资料库与 TMDB（选填）
+                  </div>
+                  <select
+                    value={settings.defaultMetadataSource}
+                    onChange={(e) =>
+                      onUpdateSettings({ defaultMetadataSource: e.target.value })
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
+                  >
+                    {BUILTIN_METADATA_SOURCES.map((src) => (
+                      <option key={src.id} value={src.id}>
+                        {src.name} — {src.desc}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="password"
+                    value={settings.tmdbApiKey}
+                    onChange={(e) =>
+                      onUpdateSettings({ tmdbApiKey: e.target.value })
+                    }
+                    placeholder="TMDB API Key（选填，填写后可解锁 TMDB 中文影视资料导入）"
+                    className="w-full px-2.5 py-1.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800"
                   />
                 </div>
 

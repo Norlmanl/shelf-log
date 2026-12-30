@@ -1,9 +1,11 @@
 mod cover_search;
 mod db;
+mod metadata_search;
 mod models;
 
 use cover_search::CoverSearchResult;
 use db::Database;
+use metadata_search::{MetadataDetailResult, MetadataSearchCandidate};
 use models::{
     AppStatePayload, CreateItemPayload, GroupRecord, RecordItem, UnitRecord, UpdateItemPayload,
 };
@@ -368,6 +370,38 @@ async fn fetch_cover_data_url(url: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn search_metadata(
+    query: String,
+    source: Option<String>,
+    category: Option<String>,
+    tmdb_api_key: Option<String>,
+) -> Result<Vec<MetadataSearchCandidate>, String> {
+    metadata_search::search_metadata(
+        &query,
+        source.as_deref().unwrap_or("bangumi"),
+        category.as_deref().unwrap_or("media"),
+        tmdb_api_key.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn fetch_metadata_detail(
+    source: String,
+    external_id: String,
+    category: Option<String>,
+    tmdb_api_key: Option<String>,
+) -> Result<MetadataDetailResult, String> {
+    metadata_search::fetch_metadata_detail(
+        &source,
+        &external_id,
+        category.as_deref().unwrap_or("media"),
+        tmdb_api_key.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
 fn export_backup_json(
     state: State<DbState>,
     include_hidden: Option<bool>,
@@ -456,6 +490,8 @@ pub fn run() {
             open_external_url,
             search_cover_images,
             fetch_cover_data_url,
+            search_metadata,
+            fetch_metadata_detail,
             export_backup_json,
             import_backup_json,
             import_items_batch,

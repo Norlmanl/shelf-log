@@ -34,6 +34,8 @@ export interface AppSettings {
   customSearchEngines: CustomSearchEngine[];
   googleApiKey: string;
   googleCx: string;
+  defaultMetadataSource: string;
+  tmdbApiKey: string;
   hiddenShortcut: ShortcutConfig;
   defaultBatchAdd: number;
   defaultBatchDelete: number;
@@ -49,6 +51,14 @@ export const BUILTIN_SEARCH_ENGINES: { id: string; name: string; desc: string }[
   { id: "bangumi", name: "Bangumi 番组计划", desc: "动画、漫画、轻小说、日剧竖版封面（前 15 张）" },
   { id: "itunes", name: "iTunes 封面库", desc: "电影、美剧、英文原版书高清海报（前 15 张）" },
   { id: "wikimedia", name: "Wikimedia Commons", desc: "维基共享图库，稳定无反爬（前 15 张）" },
+];
+
+export const BUILTIN_METADATA_SOURCES: { id: string; name: string; desc: string }[] = [
+  { id: "bangumi", name: "Bangumi 番组计划", desc: "免 Key · 动画/漫画/轻小说/日剧（含单集中文名）" },
+  { id: "tvmaze", name: "TVMaze", desc: "免 Key · 美剧/英剧（含精准分季与每集名）" },
+  { id: "itunes", name: "iTunes 资料库", desc: "免 Key · 电影/剧集/电子书（含时长与简介）" },
+  { id: "openlibrary", name: "Open Library", desc: "免 Key · 小说与图书（含作者与简介）" },
+  { id: "tmdb", name: "TMDB（需填 Key）", desc: "国剧/韩剧/电影资料最全（中文简介与分季）" },
 ];
 
 export const DEFAULT_VIEW_BY_CATEGORY: Record<CategoryId, CategoryViewPref> = {
@@ -69,6 +79,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   customSearchEngines: [],
   googleApiKey: "",
   googleCx: "",
+  defaultMetadataSource: "bangumi",
+  tmdbApiKey: "",
   hiddenShortcut: { ctrl: true, shift: true, alt: false, key: "h" },
   defaultBatchAdd: 10,
   defaultBatchDelete: 5,

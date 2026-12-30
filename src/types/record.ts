@@ -49,6 +49,30 @@ export interface CoverSearchResult {
   title: string;
 }
 
+export interface MetadataSearchCandidate {
+  source: string;
+  externalId: string;
+  title: string;
+  originalTitle: string;
+  year: string;
+  subCategory: string;
+  coverUrl: string;
+  summary: string;
+  episodeHint: string;
+}
+
+export interface MetadataDetailResult {
+  title: string;
+  originalTitle: string;
+  subCategory: string;
+  serialStatus: SerialStatus;
+  duration: string;
+  summary: string;
+  genres: string[];
+  coverUrl: string;
+  groups: CreateGroupInput[];
+}
+
 export interface CreateGroupInput {
   name: string;
   units: string[];
